@@ -1,0 +1,8 @@
+sub_dir: playcover
+template_id: counter_near
+template_name: 柜台侧面近处
+template_shape: rectangle
+auto_mask: true
+point_list:
+- 473, 318
+- 673, 439

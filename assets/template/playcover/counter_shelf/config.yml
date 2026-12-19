@@ -1,0 +1,8 @@
+sub_dir: playcover
+template_id: counter_shelf
+template_name: 柜台侧面落点
+template_shape: rectangle
+auto_mask: true
+point_list:
+- 559, 285
+- 802, 406

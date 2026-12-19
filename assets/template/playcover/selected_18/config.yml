@@ -1,0 +1,8 @@
+sub_dir: playcover
+template_id: selected_18
+template_name: 已选中18号
+template_shape: rectangle
+auto_mask: true
+point_list:
+- 817, 194
+- 843, 223

@@ -1,0 +1,8 @@
+sub_dir: playcover
+template_id: counter_staff
+template_name: 员工门与06号
+template_shape: rectangle
+auto_mask: true
+point_list:
+- 548, 294
+- 820, 492
