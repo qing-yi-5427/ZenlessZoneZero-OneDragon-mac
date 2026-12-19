@@ -42,6 +42,14 @@ class ChargePlanItem:
     predefined_team_idx: int = -1  # 预备配队下标 -1为使用当前配队
     notorious_hunt_buff_num: int = 1  # 恶名狩猎 选择的buff
     plan_id: str | None = None  # 计划的唯一标识符
+    use_remaining: bool = False  # 所有固定次数行结束后，用普通余电挑战本行
+    stock_goal: bool = False
+    material_name: str = ''
+    target_quantity: int | str = 0
+    basic_quantity: int = field(default=-1, repr=False, metadata={'persist': False})
+    stock_reading: tuple[int, ...] = field(default=(), repr=False, metadata={'persist': False})
+    adaptive_cards: bool = field(default=False, repr=False, metadata={'persist': False})
+    guarded_cards: bool = field(default=False, repr=False, metadata={'persist': False})
     skipped: bool = field(default=False, repr=False, metadata={'persist': False})  # 单次运行中是否跳过
 
     def __post_init__(self) -> None:
@@ -50,7 +58,7 @@ class ChargePlanItem:
 
     @property
     def is_agent_plan(self) -> bool:
-        return self.mission_type_name == '代理人方案培养'
+        return self.mission_type_name == '代理人方案培养' or self.mission_name == '代理人方案培养'
 
     @property
     def uid(self) -> str:
@@ -86,6 +94,9 @@ class ChargePlanItem:
 
     @classmethod
     def from_dict(cls, data: dict) -> 'ChargePlanItem':
+        allowed = {f.name for f in fields(cls) if f.metadata.get('persist', True)}
+        if data.keys() - allowed:
+            raise ValueError('计划包含无法读取的字段')
         return cls(**data)
 
 
@@ -102,7 +113,7 @@ class ChargePlanConfig(ApplicationConfig):
         self.plan_list: list[ChargePlanItem] = []
 
         for plan_item in self.data.get('plan_list', []):
-            self.plan_list.append(ChargePlanItem(**plan_item))
+            self.plan_list.append(ChargePlanItem.from_dict(plan_item))
 
         # TODO 迁移旧副本名 2026-12 删除
         self._migrate_legacy_mission_type_names()
@@ -136,8 +147,30 @@ class ChargePlanConfig(ApplicationConfig):
         YamlConfig.save(self)
 
     def add_plan(self, plan: ChargePlanItem) -> None:
+        self.select_remaining(plan)
         self.plan_list.append(plan)
         self.save()
+
+    @property
+    def follow_agent(self) -> bool:
+        return self.get('follow_agent', False)
+
+    @property
+    def target_agent(self) -> str:
+        return self.get('target_agent', '')
+
+    def select_remaining(self, plan: ChargePlanItem) -> None:
+        if plan.use_remaining:
+            for other in self.plan_list:
+                if other is not plan:
+                    other.use_remaining = False
+
+    def target_signature(self) -> list[dict]:
+        """不含完成次数，用来阻止运行中改动关卡后继续出战。"""
+        return [
+            {k: v for k, v in item.to_dict().items() if k != 'run_times'}
+            for item in self.plan_list
+        ]
 
     def delete_plan(self, idx: int) -> None:
         if idx < 0 or idx >= len(self.plan_list):
@@ -148,6 +181,7 @@ class ChargePlanConfig(ApplicationConfig):
     def update_plan(self, idx: int, plan: ChargePlanItem) -> None:
         if idx < 0 or idx >= len(self.plan_list):
             return
+        self.select_remaining(plan)
         self.plan_list[idx] = plan
         self.save()
 
@@ -285,6 +319,15 @@ class ChargePlanConfig(ApplicationConfig):
         """
         找到一个合适的计划 增加有一次运行次数
         """
+        # 余电行使用单场副本，更新原行和副本，防止结算页继续连战。
+        if to_add.use_remaining or to_add.stock_goal:
+            for plan in self.plan_list:
+                if self._is_same_plan(plan, to_add) and plan.uid == to_add.uid:
+                    plan.run_times += 1
+                    to_add.run_times = plan.run_times
+                    self.save()
+                    return
+            raise ValueError('余电目标已变更，停止继续出战')
         # 第一次 先找还没有完成的
         for plan in self.plan_list:
             if not self._is_same_plan(plan, to_add):
@@ -292,6 +335,7 @@ class ChargePlanConfig(ApplicationConfig):
             if plan.run_times >= plan.plan_times:
                 continue
             plan.run_times += 1
+            to_add.run_times = plan.run_times
             self.save()
             return
 
@@ -300,6 +344,7 @@ class ChargePlanConfig(ApplicationConfig):
             if not self._is_same_plan(plan, to_add):
                 continue
             plan.run_times += 1
+            to_add.run_times = plan.run_times
             self.save()
             return
 
@@ -375,6 +420,14 @@ class ChargePlanConfig(ApplicationConfig):
     @area_patrol_double_reward_config.setter
     def area_patrol_double_reward_config(self, new_value: ChargePlanItem) -> None:
         self.update('area_patrol_double_reward_config', new_value.to_dict())
+
+    @property
+    def rotate_basic(self) -> bool:
+        return self.get('rotate_basic', False)
+
+    @rotate_basic.setter
+    def rotate_basic(self, value: bool) -> None:
+        self.update('rotate_basic', value)
 
     @property
     def restore_charge(self) -> str:

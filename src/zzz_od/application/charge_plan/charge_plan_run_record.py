@@ -6,15 +6,16 @@ from one_dragon.base.operation.application_run_record import AppRunRecord
 class ChargePlanRunRecord(AppRunRecord):
     MAX_CHARGE_POWER = 240
 
-    def __init__(self, instance_idx: int | None = None, game_refresh_hour_offset: int = 0):
+    def __init__(self, instance_idx: int | None = None, game_refresh_hour_offset: int = 0, *, evening: bool = False):
         AppRunRecord.__init__(
             self,
-            'charge_plan',
+            'charge_plan_evening' if evening else 'charge_plan',
             instance_idx=instance_idx,
             game_refresh_hour_offset=game_refresh_hour_offset
         )
 
-    def check_and_update_status(self) -> None:  # 每次都运行
+    def check_and_update_status(self) -> None:
+        # 进度跟随每条计划，不能让早上的成功状态遮住新配置或新恢复的电量。
         self.reset_record()
 
     def reset_record(self) -> None:

@@ -1,4 +1,5 @@
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import QWidget
 from qfluentwidgets import (
     CaptionLabel,
@@ -36,6 +37,7 @@ from one_dragon_qt.widgets.vertical_scroll_interface import VerticalScrollInterf
 from zzz_od.application.battle_assistant.auto_battle_config import (
     get_auto_battle_op_config_list,
 )
+from zzz_od.game_data.agent import AgentEnum
 from zzz_od.application.charge_plan import charge_plan_const
 from zzz_od.application.charge_plan.charge_plan_config import (
     CardNumEnum,
@@ -89,9 +91,28 @@ class ChargePlanCard(DraggableListItem):
         self.run_times_input = LineEdit()
         self.run_times_input.textChanged.connect(self._on_run_times_changed)
 
-        plan_times_label = CaptionLabel(text=gt('计划次数'))
+        self.plan_times_label = CaptionLabel(text=gt('计划次数'))
         self.plan_times_input = LineEdit()
         self.plan_times_input.textChanged.connect(self._on_plan_times_changed)
+
+        self.purpose = ComboBox()
+        self.purpose.currentIndexChanged.connect(self._on_purpose_changed)
+        self.material = LineEdit()
+        self.material.setPlaceholderText(gt('游戏内材料全名'))
+        self.material.setFixedWidth(170)
+        self.material.setMaxLength(45)
+        self.quantity = LineEdit()
+        self.quantity.setFixedWidth(118)
+        self.quantity.setMaxLength(23)
+        self.quantity.setToolTip(gt('填目标持有量。三级电击芯片可填基础/进阶/特化三个数量，按 3 比 1 折算。'))
+        self.quantity.setPlaceholderText(gt('持有量'))
+        self.material.textEdited.connect(self._on_stock_changed)
+        self.quantity.textEdited.connect(self._on_stock_changed)
+        self.run_times_input.setFixedWidth(68)
+        self.plan_times_input.setFixedWidth(68)
+        for field in (self.run_times_input, self.plan_times_input):
+            field.setValidator(QIntValidator(0, 9999, field))
+            field.editingFinished.connect(self._restore_counts)
 
         self.move_top_btn = ToolButton(FluentIcon.PIN, None)
         self.move_top_btn.clicked.connect(self._on_move_top_clicked)
@@ -115,8 +136,11 @@ class ChargePlanCard(DraggableListItem):
                 [
                     run_times_label,
                     self.run_times_input,
-                    plan_times_label,
+                    self.plan_times_label,
                     self.plan_times_input,
+                    self.purpose,
+                    self.material,
+                    self.quantity,
                     self.move_top_btn,
                     self.del_btn,
                 ]
@@ -217,37 +241,90 @@ class ChargePlanCard(DraggableListItem):
 
         self.init_run_times_input()
         self.init_plan_times_input()
+        self.refresh_remaining()
+
+    def refresh_remaining(self) -> None:
+        item = self.plan
+        choices = [ConfigItem('按次数', 'fixed')]
+        if not item.is_agent_plan and item.mission_type_name != '自定义模板':
+            if item.category_name in ('实战模拟室', '专业挑战室'):
+                choices.append(ConfigItem('目标库存', 'stock'))
+            if item.category_name != '合成电池':
+                choices.append(ConfigItem('默认副本', 'remaining'))
+        mode = 'remaining' if item.use_remaining else 'stock' if item.stock_goal else 'fixed'
+        self.purpose.set_items(choices, mode)
+        self.plan_times_label.setVisible(mode == 'fixed')
+        self.plan_times_input.setVisible(mode == 'fixed')
+        self.material.setVisible(item.stock_goal)
+        self.quantity.setVisible(item.stock_goal)
+        self.quantity.setEnabled(not self.config.follow_agent)
+        self.material.setEnabled(not self.config.follow_agent)
+        self.material.setToolTip(gt('跟随特训时暂停库存计划' if self.config.follow_agent else '填奖励详情中的完整材料名'))
+        if not self.material.hasFocus():
+            self.material.setText(item.material_name)
+        if not self.quantity.hasFocus():
+            self.quantity.setText(str(item.target_quantity) if item.target_quantity else '')
+        self.purpose.setToolTip(gt('按次数优先，目标库存按当前持有量判断，最后刷唯一的默认副本。'))
+
+    def _on_purpose_changed(self, idx: int) -> None:
+        mode = self.purpose.itemData(idx)
+        self.plan.use_remaining = mode == 'remaining'
+        self.plan.stock_goal = mode == 'stock'
+        self.refresh_remaining()
+        self._emit_value()
+
+    def _on_stock_changed(self, text: str) -> None:
+        self.plan.material_name = self.material.text().strip()
+        raw = self.quantity.text().strip()
+        self.plan.target_quantity = int(raw) if raw.isdecimal() else raw
+        self._emit_value()
+
+    def _restore_counts(self) -> None:
+        self.init_run_times_input()
+        self.init_plan_times_input()
+
+    def _change_target(self) -> None:
+        self.plan.run_times = 0
+        self.plan.material_name = ''
+        self.plan.target_quantity = 0
+        if self.plan.category_name not in ('实战模拟室', '专业挑战室'):
+            self.plan.stock_goal = False
+        self.init_run_times_input()
+        if self.plan.category_name == '合成电池' or self.plan.is_agent_plan or self.plan.mission_type_name == '自定义模板':
+            self.plan.use_remaining = False
+            self.plan.stock_goal = False
+        self.refresh_remaining()
+        self._emit_value()
+
+    def _select_first_mission(self) -> None:
+        missions = self.ctx.compendium_service.get_charge_plan_mission_list(
+            self.plan.category_name, self.plan.mission_type_name
+        ) if self.plan.mission_type_name else []
+        self.plan.mission_name = missions[0].value if missions else None
+        self.init_mission_combo_box()
 
     def _on_category_changed(self, idx: int) -> None:
         category_name = self.category_combo_box.itemData(idx)
         self.plan.category_name = category_name
         self.plan.tab_name = '训练'
-        if category_name == '合成电池':
-            self.plan.mission_type_name = ''
-            self.plan.mission_name = None
-
+        options = self.ctx.compendium_service.get_charge_plan_mission_type_list(category_name)
+        self.plan.mission_type_name = options[0].value if options else ''
         self.init_mission_type_combo_box()
-        self.init_mission_combo_box()
+        self._select_first_mission()
         self.init_card_num_box()
         self.init_notorious_hunt_buff_num_opt()
         self.init_predefined_team_opt()
         self.init_auto_battle_box()
-
-        self._emit_value()
+        self._change_target()
 
     def _on_mission_type_changed(self, idx: int) -> None:
-        mission_type_name = self.mission_type_combo_box.itemData(idx)
-        self.plan.mission_type_name = mission_type_name
-
-        self.init_mission_combo_box()
-
-        self._emit_value()
+        self.plan.mission_type_name = self.mission_type_combo_box.itemData(idx)
+        self._select_first_mission()
+        self._change_target()
 
     def _on_mission_changed(self, idx: int) -> None:
-        mission_name = self.mission_combo_box.itemData(idx)
-        self.plan.mission_name = mission_name
-
-        self._emit_value()
+        self.plan.mission_name = self.mission_combo_box.itemData(idx)
+        self._change_target()
 
     def _on_card_num_changed(self, idx: int) -> None:
         self.plan.card_num = self.card_num_box.itemData(idx)
@@ -269,10 +346,14 @@ class ChargePlanCard(DraggableListItem):
         self._emit_value()
 
     def _on_run_times_changed(self) -> None:
+        if not self.run_times_input.text().isdecimal():
+            return
         self.plan.run_times = int(self.run_times_input.text())
         self._emit_value()
 
     def _on_plan_times_changed(self) -> None:
+        if not self.plan_times_input.text().isdecimal():
+            return
         self.plan.plan_times = int(self.plan_times_input.text())
         self._emit_value()
 
@@ -380,6 +461,10 @@ class MultiRewardEventConfigCard(MultiLineSettingCard):
 
     def _on_mission_type_changed(self, idx: int) -> None:
         self.plan.mission_type_name = self.mission_type_combo_box.itemData(idx)
+        options = self.ctx.compendium_service.get_charge_plan_mission_list(
+            self.plan.category_name, self.plan.mission_type_name
+        )
+        self.plan.mission_name = options[0].value if options else None
         self.init_mission_combo_box()
         self._emit_value()
 
@@ -435,7 +520,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         self.double_reward_group = ExpandSettingCardGroup(
             icon=FluentIcon.FLAG,
             title='多倍活动',
-            content='开启后，自动识别并执行多倍活动；执行数量取活动剩余数量与当前电量可承担数量的较小值',
+            content='开启后优先执行多倍活动。只按下方计划刷本时，请关闭此项。',
         )
         self.content_widget.add_widget(self.double_reward_group)
 
@@ -469,6 +554,24 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         self.double_reward_group.addSettingCard(
             self.area_patrol_double_reward_config_card
         )
+
+        self.rotate = SwitchSettingCard(
+            icon=FluentIcon.HISTORY, title='模拟室多倍活动按天轮换',
+            content='代理人经验 → 音擎经验 → 丁尼，每个游戏日选一种。关闭后用上方指定的模拟室。'
+        )
+        self.double_reward_group.addSettingCard(self.rotate)
+        self.goal_source = ComboBox()
+        self.goal_source.currentIndexChanged.connect(self._change_goal_source)
+        self.agent = ComboBox()
+        self.agent.setToolTip(gt('跟随游戏中已设置的特训目标。指定角色时，核对不通过会停止。'))
+        self.agent.currentIndexChanged.connect(self._change_agent)
+        self.goals = MultiLineSettingCard(
+            icon=FluentIcon.FLAG,
+            title='目标来源',
+            content='多倍活动 → 固定次数 → 库存或特训 → 默认副本。未选默认副本时达标即停。',
+            line_list=[[self.goal_source, self.agent]],
+        )
+        self.content_widget.add_widget(self.goals)
 
         self.cancel_btn = PushButton(icon=FluentIcon.CANCEL, text=gt('撤销'))
         self.cancel_btn.setEnabled(False)
@@ -513,6 +616,13 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
             group_id=self.group_id,
         )
 
+        self.goal_source.set_items([
+            ConfigItem('按列表和库存', 'list'), ConfigItem('游戏特训目标', 'agent')
+        ], 'agent' if self.config.follow_agent else 'list')
+        names = sorted({agent.value.agent_name for agent in AgentEnum if agent.value.agent_name})
+        self.agent.set_items([ConfigItem('跟随当前目标', '*')] + [ConfigItem(n, n) for n in names],
+                             self.config.target_agent or '*')
+        self.agent.setVisible(self.config.follow_agent)
         self.update_plan_list_display()
 
         self.combat_simulation_double_reward_config_card.init_with_plan(
@@ -522,6 +632,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
             self.config.area_patrol_double_reward_config
         )
 
+        self.rotate.init_with_adapter(get_prop_adapter(self.config, 'rotate_basic'))
         self.loop_opt.init_with_adapter(get_prop_adapter(self.config, 'loop'))
         self.skip_plan_opt.init_with_adapter(get_prop_adapter(self.config, 'skip_plan'))
         self.daily_reset_plan_times_opt.init_with_adapter(get_prop_adapter(self.config, 'daily_reset_plan_times'))
@@ -530,10 +641,22 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
 
         self.combat_simulation_double_reward_config_card.setEnabled(self.config.double_reward)
         self.area_patrol_double_reward_config_card.setEnabled(self.config.double_reward)
+        self.rotate.setEnabled(self.config.double_reward)
+
+    def _change_goal_source(self, idx: int) -> None:
+        enabled = self.goal_source.itemData(idx) == 'agent'
+        self.config.update('follow_agent', enabled)
+        self.agent.setVisible(enabled)
+        self.update_plan_list_display()
+
+    def _change_agent(self, idx: int) -> None:
+        value = self.agent.itemData(idx)
+        self.config.update('target_agent', '' if value == '*' else value)
 
     def on_double_reward_changed(self, value: bool) -> None:
         self.combat_simulation_double_reward_config_card.setEnabled(value)
         self.area_patrol_double_reward_config_card.setEnabled(value)
+        self.rotate.setEnabled(value)
 
     def set_combat_simulation_double_reward_config(self, config: ChargePlanItem) -> None:
         self.config.combat_simulation_double_reward_config = config
@@ -577,6 +700,8 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
 
     def _on_plan_item_changed(self, idx: int, plan: ChargePlanItem) -> None:
         self.config.update_plan(idx, plan)
+        for card in self.card_list:
+            card.refresh_remaining()
 
     def _on_plan_item_deleted(self, idx: int) -> None:
         self.config.delete_plan(idx)
@@ -594,7 +719,7 @@ class ChargePlanInterface(VerticalScrollInterface, GroupIdMixin):
         if dialog.exec():
             self.plan_list_backup = self.config.plan_list.copy()
             not_completed_plans = [plan for plan in self.config.plan_list
-                                   if plan.run_times < plan.plan_times]
+                                   if plan.use_remaining or plan.stock_goal or plan.run_times < plan.plan_times]
             self.config.plan_list = not_completed_plans.copy()
             self.config.save()
             self.cancel_btn.setEnabled(True)

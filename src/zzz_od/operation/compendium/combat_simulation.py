@@ -1,3 +1,4 @@
+import sys
 import time
 from typing import ClassVar
 
@@ -23,6 +24,7 @@ from zzz_od.operation.challenge_mission.check_next_after_battle import (
 )
 from zzz_od.operation.challenge_mission.exit_in_battle import ExitInBattle
 from zzz_od.operation.choose_predefined_team import ChoosePredefinedTeam
+from zzz_od.operation.compendium.playcover_training import random_cards
 from zzz_od.operation.deploy import Deploy
 from zzz_od.operation.restore_charge import RestoreCharge
 from zzz_od.operation.zzz_operation import ZOperation
@@ -154,7 +156,7 @@ class CombatSimulation(ZOperation):
                 mrl_list.append(mrl)
 
             # 有副本名字太接近 需要额外区分 例如 '击破演练', '命破演练'
-            cutoff = 0.8
+            cutoff = 1.0 if self._guard_cards() else 0.8
             idx = str_utils.find_best_match_by_difflib(gt(self.plan.mission_name, 'game'), ocr_word_list, cutoff=cutoff)
 
             if idx is not None and idx >= 0:
@@ -172,17 +174,41 @@ class CombatSimulation(ZOperation):
                 self.scroll_count += 1
                 return self.round_retry(status=f'找不到 {self.plan.mission_name}', wait=1)
 
-        self.ctx.controller.click(target_point)
+        if not self.ctx.controller.click(target_point):
+            return self.round_fail('副本选择点击未送达')
         return self.round_success(status=CombatSimulation.STATUS_CHOOSE_SUCCESS, wait=1)
+
+    def _guard_cards(self) -> bool:
+        return sys.platform == 'darwin' and (self.plan.use_remaining or self.plan.stock_goal or self.plan.guarded_cards)
 
     @node_from(from_name='选择副本', status=STATUS_CHOOSE_SUCCESS)
     @operation_node(name='进入选择数量')
     def click_card(self) -> OperationRoundResult:
+        if self.plan.stock_goal and not self.plan.stock_reading:
+            from zzz_od.application.charge_plan.stock_goal import stock_met
+
+            try:
+                if stock_met(self.ctx, self.plan):
+                    return self.round_success('库存已达标')
+            except ValueError as exc:
+                return self.round_fail(str(exc))
+            return self.round_wait(wait=0.8)
+        if self._guard_cards():
+            count = random_cards(self.ctx, self.last_screenshot, editing=False)
+            if count is None:
+                return self.round_retry('请确认已开启随机敌人，未修改自定义卡组', wait=1)
+            if count == int(self.plan.card_num):
+                return self.round_success(CardNumEnum.DEFAULT.value.value)
         if self.plan.card_num == CardNumEnum.DEFAULT.value.value:
             return self.round_success(self.plan.card_num)
         else:
             return self.round_by_click_area('实战模拟室', '外层-卡片1',
                                             success_wait=1, retry_wait=1)
+
+    @node_from(from_name='进入选择数量', status='库存已达标')
+    @operation_node(name='库存已达标')
+    def goal_complete(self) -> OperationRoundResult:
+        return self.round_success('库存已达标')
 
     @node_from(from_name='进入选择数量')
     @operation_node(name='选择数量')
@@ -190,6 +216,23 @@ class CombatSimulation(ZOperation):
         result = self.round_by_find_area(self.last_screenshot, '实战模拟室', '保存方案')
         if not result.is_success:
             return self.round_retry(result.status, wait=1)
+
+        if self._guard_cards():
+            target = int(self.plan.card_num)
+            count = random_cards(self.ctx, self.last_screenshot, editing=True)
+            if count is None:
+                return self.round_retry('未识别随机卡槽和费用', wait=1)
+            while count != target:
+                add = count < target
+                if not self.ctx.controller.click(Point(654, 398) if add else Point(344, 177)):
+                    return self.round_fail('调整随机卡失败')
+                time.sleep(1.1)
+                count += 1 if add else -1
+                if random_cards(self.ctx, self.screenshot(), editing=True) != count:
+                    return self.round_fail('卡数变化不符，未保存')
+            return self.round_by_find_and_click_area(
+                self.last_screenshot, '实战模拟室', '保存方案', success_wait=2, retry_wait=1,
+            )
 
         for i in range(1, 6):
             log.info('开始取消已选择数量 %d', i)
@@ -218,6 +261,9 @@ class CombatSimulation(ZOperation):
         if result.is_success:
             return self.round_success(result.status)
 
+        if self._guard_cards():
+            if random_cards(self.ctx, self.last_screenshot, editing=False) != int(self.plan.card_num):
+                return self.round_retry('实战模拟室卡数未核实', wait=1)
         result = self.round_by_find_and_click_area(self.last_screenshot, '实战模拟室', '下一步')
         if result.is_success:
             time.sleep(0.5)

@@ -1,4 +1,5 @@
 import difflib
+import sys
 
 from one_dragon.base.geometry.point import Point
 from one_dragon.base.geometry.rectangle import Rect
@@ -10,6 +11,7 @@ from one_dragon.utils.i18_utils import gt
 from one_dragon.utils.log_utils import log
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.game_data.compendium import CompendiumMissionType
+from zzz_od.operation.compendium.playcover_training import patrol_button
 from zzz_od.operation.zzz_operation import ZOperation
 
 
@@ -70,6 +72,26 @@ class CompendiumChooseMissionType(ZOperation):
 
         target_point: Point | None = None
         ocr_results = self.ctx.ocr.crop_and_run_ocr(self.last_screenshot, area.rect)
+        if sys.platform == 'darwin' and self.mission_type.category.category_name == '区域巡防':
+            titles = [
+                area.left_top + m.center
+                for name, matches in ocr_results.items()
+                if name_to_idx.get(name.replace(' ', '')) == target_idx
+                for m in matches
+            ]
+            if not titles:
+                return self.handle_scroll(area.rect)
+            if len(titles) != 1:
+                return self.round_retry('目标巡防不唯一', wait=1)
+            go = patrol_button(self.ctx, self.last_screenshot, titles[0].y)
+            if not go:
+                if titles[0].y > 790:
+                    return self.handle_scroll(area.rect)
+                return self.round_retry('未确认同一行的巡防费用和前往按钮', wait=1)
+            if not self.ctx.controller.click(go):
+                return self.round_fail('巡防点击未送达')
+            return self.round_success(wait=1)
+
         for ocr_result, mrl in ocr_results.items():
             if mrl.max is None:
                 continue

@@ -1,3 +1,7 @@
+import re
+import uuid
+from contextvars import ContextVar
+from copy import deepcopy
 from typing import ClassVar
 
 from one_dragon.base.operation.application import application_const
@@ -14,6 +18,7 @@ from zzz_od.application.charge_plan.charge_plan_config import (
     RestoreChargeEnum,
 )
 from zzz_od.application.charge_plan.charge_plan_run_record import ChargePlanRunRecord
+from zzz_od.application.charge_plan.plan_policy import next_with_remaining, patrol_bonus, rotate_material, validate_plan
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.operation.back_to_normal_world import BackToNormalWorld
@@ -26,6 +31,8 @@ from zzz_od.operation.compendium.expert_challenge import ExpertChallenge
 from zzz_od.operation.compendium.notorious_hunt import NotoriousHunt
 from zzz_od.operation.compendium.tp_by_compendium import TransportByCompendium
 from zzz_od.operation.exchange_ether_battery import ExchangeEtherBattery
+
+EVENING_CHARGE = ContextVar('evening_charge', default=False)
 
 
 class ChargePlanApp(ZApplication):
@@ -52,6 +59,24 @@ class ChargePlanApp(ZApplication):
             instance_idx=self.ctx.current_instance_idx,
         )
 
+        if EVENING_CHARGE.get():
+            self.run_record = ChargePlanRunRecord(
+                instance_idx=ctx.current_instance_idx,
+                game_refresh_hour_offset=ctx.game_account_config.game_refresh_hour_offset,
+                evening=True,
+            )
+
+        self.with_remaining: bool = False
+        self.summary: dict = {}
+        self.plan_day: str = ''
+        self.signature: list[dict] = []
+        self.options: tuple = ()
+        self.pending_drop = False
+        self.checked_stock: set[str] = set()
+        self.basic_counts: dict[str, int] = {}
+        self.bonus_seen: set[str] = set()
+        self.goal_done = False
+        self.before_runs: int = 0
         self.battery_charge: int = 0  # 电量
         self.backup_battery_charge: int = 0  # 储蓄电量
         self.ether_battery: int = 0  # 以太电池数量
@@ -71,7 +96,44 @@ class ChargePlanApp(ZApplication):
         current_dt = self.run_record.get_current_dt()
         if self.config.try_reset_plan_times_by_dt(current_dt):
             log.info('已按游戏刷新日重置体力计划已运行次数 %s', current_dt)
+        self.options = self._options()
+        self.checked_stock.clear()
+        self.basic_counts.clear()
+        self.bonus_seen.clear()
+        self.goal_done = False
+        self.pending_drop = False
+        self.plan_day = current_dt
+        self.signature = self.config.target_signature()
+        self.summary = {'id': uuid.uuid4().hex, 'counts': {}, 'finished': False}
+        self.run_record.update('power_summary', deepcopy(self.summary))
+        try:
+            validate_plan(
+                self.config.plan_list, self.ctx.compendium_service,
+                loop=self.config.loop, restore=self.config.restore_charge,
+                scheduled=EVENING_CHARGE.get(), follow_agent=self.config.follow_agent,
+            )
+        except ValueError as exc:
+            return self.round_fail(str(exc))
+        self.with_remaining = self.config.follow_agent or any(
+            p.use_remaining or p.stock_goal for p in self.config.plan_list
+        )
         return self.round_success()
+
+    def _options(self) -> tuple:
+        return (
+            self.config.loop, self.config.restore_charge, self.config.double_reward,
+            self.config.follow_agent, self.config.target_agent, self.config.rotate_basic,
+            *[deepcopy(self.config.get(key)) for key in (
+                'rotation_anchor', 'combat_simulation_double_reward_config', 'area_patrol_double_reward_config'
+            )],
+        )
+
+    def _same_plan(self) -> bool:
+        return (
+            self.plan_day == self.run_record.get_current_dt()
+            and self.signature == self.config.target_signature()
+            and self._options() == self.options
+        )
 
     @node_from(from_name='挑战完成')
     @node_from(from_name='开始体力计划')
@@ -135,12 +197,27 @@ class ChargePlanApp(ZApplication):
         pipeline_ctx = self.ctx.cv_service.run_pipeline('电量检测', self.last_screenshot)
         battery_charge, backup_battery_charge, ether_battery = self._parse_battery_charge_ocr(pipeline_ctx.ocr_result)
 
+        if not self._same_plan():
+            return self.round_fail('计划或游戏日已变更，请重新运行')
+        if not any(
+            str_utils.get_positive_digits(text.split('/')[0], None) is not None
+            and any(abs(m.x + m.w / 2 - 173) < 86 for m in (matches or []))
+            for text, matches in (pipeline_ctx.ocr_result or {}).items()
+        ) or not 0 <= battery_charge <= 999:
+            return self.round_retry('电量未确认', wait=1)
+        if self.pending_drop:
+            if self.summary['last'] <= battery_charge:
+                return self.round_retry('未确认电量下降，停止追加挑战', wait=1)
+        self.pending_drop = False
+        self.summary.setdefault('first', battery_charge)
+        self.summary['last'] = battery_charge
+        self.run_record.update('power_summary', deepcopy(self.summary))
         self.battery_charge = battery_charge
         self.backup_battery_charge = backup_battery_charge
         self.ether_battery = ether_battery
         self.run_record.record_current_charge_power(self.battery_charge)
         log.info('剩余电量 %s 储蓄电量 %s 以太电池 %s', self.battery_charge, self.backup_battery_charge, self.ether_battery)
-        # 多倍活动只在本轮首次识别电量后检查一次，后续跳过计划时直接查找下一个计划
+        # 每一类活动只检查一次，挑战后用最新电量检查另一类。
         if self.config.double_reward and not self.double_reward_checked:
             self.double_reward_checked = True
             return self.round_success('查看双倍活动')
@@ -154,14 +231,12 @@ class ChargePlanApp(ZApplication):
 
     @staticmethod
     def _get_reward_times(reward_times_text: str) -> int | None:
-        """从「剩余/总数」中识别剩余量，活动总数仅支持个位数（若有超过10的例外则要加复杂度进行适配）。"""
-        digit = str_utils.get_positive_digits(reward_times_text, None)
-        if digit is None:
+        """要求完整的剩余/总数，忽略同一行前缀文字。"""
+        match = re.fullmatch(r'[^0-9]*([0-9]{1,2})/([0-9]{1,2})', ''.join(reward_times_text.split()))
+        if not match:
             return None
-        times_left, total = divmod(digit, 10)
-        if times_left > total:
-            return None
-        return times_left
+        left, total = map(int, match.groups())
+        return left if 0 <= left <= total and total > 0 else None
 
     @node_from(from_name='识别电量', status='查看双倍活动')
     @operation_node(name='查看双倍活动')
@@ -180,7 +255,11 @@ class ChargePlanApp(ZApplication):
         )
 
         # 依次切换到实战模拟室和区域巡防两个栏目，并使用相同的横幅区域来检查对应的多倍活动
+        if self.config.rotate_basic:
+            event_list = event_list[::-1]
         for category_name, charge_per_run in event_list:
+            if category_name in self.bonus_seen:
+                continue
             op = TransportByCompendium(self.ctx, '训练', category_name)
             op_result = self.round_by_op_result(op.execute())
             if not op_result.is_success:
@@ -191,6 +270,7 @@ class ChargePlanApp(ZApplication):
             activity_part = cv2_utils.crop_image_only(screen, activity_area.rect)
             activity_text = self.ctx.ocr.run_ocr_single_line(activity_part)
             if not self._is_reward_event(activity_text):
+                self.bonus_seen.add(category_name)
                 continue
 
             # 横幅数字部分（多倍活动剩余次数区），实战模拟室可指卡片数量，区域巡防可指挑战次数
@@ -201,6 +281,7 @@ class ChargePlanApp(ZApplication):
                 return self.round_retry('多倍活动识别出错', wait=1)
 
             # 活动倍数不影响消耗，执行数量取活动剩余数量与当前电量可承担数量的较小值
+            self.bonus_seen.add(category_name)
             executable_times = min(self.battery_charge // charge_per_run, times_left)
             if executable_times <= 0:
                 continue
@@ -209,17 +290,27 @@ class ChargePlanApp(ZApplication):
             if category_name == '实战模拟室':
                 # 实战模拟室活动总数通常固定为5，所以「剩余/总数」可在单次挑战中搞定
                 temp_plan = self.config.combat_simulation_double_reward_config
+                if self.config.rotate_basic:
+                    temp_plan = rotate_material(temp_plan, self.plan_day, self.config.get('rotation_anchor', '20240101'))
                 executable_times = min(executable_times, 5)
+                temp_plan.guarded_cards = True
                 temp_plan.card_num = str(executable_times)
-                temp_plan.run_times = 1
+                temp_plan.run_times = 0
                 temp_plan.plan_times = 1
             else:
                 # 区域巡防活动总数通常为2，活动剩余次数=多次挑战次数
                 temp_plan = self.config.area_patrol_double_reward_config
                 if temp_plan.category_name != category_name:
                     continue
-                temp_plan.run_times = 0
-                temp_plan.plan_times = executable_times
+                temp_plan = patrol_bonus(temp_plan, self.config.plan_list, executable_times)
+                if temp_plan is None:
+                    continue
+                executable_times = temp_plan.plan_times - temp_plan.run_times
+            try:
+                validate_plan([temp_plan], self.ctx.compendium_service, loop=False, restore='不使用')
+            except ValueError as exc:
+                return self.round_fail(str(exc))
+            self.double_reward_checked = len(self.bonus_seen) == len(event_list)
 
             temp_plan.skipped = False
             self.temp_plan = temp_plan
@@ -230,7 +321,6 @@ class ChargePlanApp(ZApplication):
 
     @node_from(from_name='识别电量', status='查找候选计划')
     @node_from(from_name='查看双倍活动')
-    @node_from(from_name='查看双倍活动', success=False)
     @node_from(from_name='判断是否执行', status=STATUS_FIND_NEXT_PLAN)
     @operation_node(name='查找候选计划')
     def find_next_plan(self) -> OperationRoundResult:
@@ -241,6 +331,30 @@ class ChargePlanApp(ZApplication):
         """
         if self.temp_plan is not None:
             self.current_plan = self.temp_plan
+            return self.round_success()
+
+        if self.with_remaining:
+            candidates = [
+                p for p in self.config.plan_list if not p.stock_goal
+                or (not self.config.follow_agent and p.plan_id not in self.checked_stock)
+            ]
+            self.current_plan = next_with_remaining(candidates, self.battery_charge)
+            if (self.config.follow_agent and not self.goal_done and self.battery_charge >= 20
+                    and (self.current_plan is None or self.current_plan.use_remaining)):
+                from zzz_od.application.charge_plan.training_goal import training_target
+
+                try:
+                    goal = training_target(self.ctx, self.config.target_agent)
+                except ValueError as exc:
+                    return self.round_fail(str(exc))
+                if goal is None:
+                    self.goal_done = True
+                elif goal.estimated_charge_power > self.battery_charge:
+                    return self.round_success(ChargePlanApp.STATUS_ROUND_FINISHED)
+                else:
+                    self.temp_plan = self.current_plan = goal
+            if self.current_plan is None:
+                return self.round_success(ChargePlanApp.STATUS_ROUND_FINISHED)
             return self.round_success()
 
         # 检查是否所有计划都已完成
@@ -302,10 +416,26 @@ class ChargePlanApp(ZApplication):
     @node_from(from_name='判断是否执行')
     @operation_node(name='传送')
     def transport(self) -> OperationRoundResult:
-        # 使用已经在查找候选计划节点中设置好的 self.current_plan
+        if not self._same_plan():
+            return self.round_fail('体力计划已变更')
+        self.before_runs = self.current_plan.run_times
         if self.current_plan.category_name == '合成电池':
             return self.round_success('合成电池')
 
+        if self.current_plan.stock_goal:
+            from zzz_od.application.charge_plan.stock_goal import StockReader, limits
+
+            item = self.current_plan
+            if len(limits(item.target_quantity)) == 3:
+                key = item.material_name
+                if key not in self.basic_counts:
+                    if not BackToNormalWorld(self.ctx, ensure_normal_world=True).execute().success:
+                        return self.round_fail('无法返回街区核对库存')
+                    try:
+                        self.basic_counts[key] = StockReader(self.ctx).basic(key)
+                    except ValueError as exc:
+                        return self.round_fail(str(exc))
+                item.basic_quantity = self.basic_counts[key]
         op = TransportByCompendium(self.ctx,
                                    self.current_plan.tab_name,
                                    self.current_plan.category_name,
@@ -359,12 +489,26 @@ class ChargePlanApp(ZApplication):
     @node_from(from_name='合成电池', success=False)
     @operation_node(name='挑战完成')
     def challenge_complete(self) -> OperationRoundResult:
-        # 成功后继续正常轮转；失败则标记当前计划已跳过，避免在同一轮里死循环重试
-        if self.previous_node.is_success:
-            self.last_tried_plan = None
-        else:
-            self.current_plan.skipped = True
-            self.last_tried_plan = self.current_plan
+        return self._record_challenge()
+
+    def _record_challenge(self) -> OperationRoundResult:
+        if self.current_plan.stock_goal and self.previous_node.is_success and self.current_plan.stock_reading:
+            from zzz_od.application.charge_plan.stock_goal import limits, needed
+
+            if not needed(self.current_plan.stock_reading, limits(self.current_plan.target_quantity)):
+                self.checked_stock.add(self.current_plan.plan_id)
+                self.last_tried_plan = None
+                return self.round_success('库存已达标')
+        count = self.current_plan.run_times - self.before_runs
+        if count > 0:
+            name = self.current_plan.mission_name or self.current_plan.mission_type_name or self.current_plan.category_name
+            counts = self.summary['counts']
+            counts[name] = counts.get(name, 0) + count
+            self.run_record.update('power_summary', deepcopy(self.summary))
+        if not self.previous_node.is_success or count < 1:
+            return self.round_fail('未确认挑战成功，不再追加刷本')
+        self.last_tried_plan = None
+        self.pending_drop = self.with_remaining
         if self.current_plan is self.temp_plan:
             self.temp_plan = None
         return self.round_success()
@@ -385,6 +529,13 @@ class ChargePlanApp(ZApplication):
         is_blocked_by_left_times = (
             self.previous_node.status == NotoriousHunt.STATUS_BLOCKED_BY_LEFT_TIMES
         )
+        if self.current_plan.run_times > self.before_runs:
+            result = self._record_challenge()
+            if result.is_success:
+                return self.round_success(ChargePlanApp.STATUS_FIND_NEXT_PLAN)
+            return result
+        if self.current_plan.use_remaining or self.current_plan.stock_goal or self.current_plan is self.temp_plan:
+            return self.round_success(ChargePlanApp.STATUS_ROUND_FINISHED)
         if self.config.skip_plan or is_agent_plan or is_blocked_by_left_times:
             # 标记当前计划为跳过，继续尝试下一个
             self.current_plan.skipped = True
@@ -401,13 +552,15 @@ class ChargePlanApp(ZApplication):
 
     @node_from(from_name='跳过或结束计划', status=STATUS_ROUND_FINISHED)
     @node_from(from_name='查找候选计划', status=STATUS_ROUND_FINISHED)
-    @node_from(from_name='查找候选计划', success=False)
     @node_from(from_name='判断是否执行', status=STATUS_ROUND_FINISHED)
     @node_notify(when=NotifyTiming.CURRENT_DONE, detail=True)
     @operation_node(name='返回大世界')
     def back_to_world(self) -> OperationRoundResult:
         op = BackToNormalWorld(self.ctx)
         op_result = op.execute()
+        if op_result.success and 'last' in self.summary:
+            self.summary['finished'] = True
+            self.run_record.update('power_summary', deepcopy(self.summary))
         return self.round_by_op_result(op_result, status=f'剩余电量 {self.battery_charge}')
 
 

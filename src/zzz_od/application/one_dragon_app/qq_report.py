@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from one_dragon.base.push.push_service import QQ_ROUND
+from one_dragon.utils import os_utils
 from one_dragon.utils.log_utils import log
+from zzz_od.application.charge_plan.power_summary import PowerSummary
 
 if TYPE_CHECKING:
     from contextvars import Token
@@ -35,12 +38,14 @@ class DailyReport:
         self.results: dict[str, bool | None] = {}
         self.complete = False
         self.token: Token | None = None
+        self.power_summary: PowerSummary | None = None
 
     def __enter__(self) -> DailyReport:
         parent = QQ_ROUND.get()
         if parent is not None:
             self.results = parent
         elif self.ctx.notify_config.qq_merge_round:
+            self.power_summary = PowerSummary(Path(os_utils.get_work_dir()), 1)
             self.token = QQ_ROUND.set(self.results)
         return self
 
@@ -52,6 +57,8 @@ class DailyReport:
             names = [NAMES.get(k, '其他任务') for k, v in self.results.items() if v is state]
             if names:
                 lines.append(label + '　' + '、'.join(names))
+        if 'charge_plan' in self.results and self.power_summary is not None:
+            lines.append(self.power_summary.render())
         if not ok:
             lines.append('本轮未完成，请检查运行记录')
         elif not lines:
