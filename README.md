@@ -9,7 +9,17 @@
 | [pokemc32ryan / ZenlessZoneZero-OneDragon-mac](https://github.com/pokemc32ryan/ZenlessZoneZero-OneDragon-mac) | [41cba8b](https://github.com/pokemc32ryan/ZenlessZoneZero-OneDragon-mac/commit/41cba8bd985f77590f4d421865ded07dff83c326) · 2026-11-30 | 以此为基础，沿用 PlayCover 窗口截图、虚拟鼠标、音频采集和 macOS 启动脚本 |
 | [OneDragon-Anything / ZenlessZoneZero-OneDragon](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon) | [e637675](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/e637675144b19398d38911453e51c533e3114a76) · 2026-12-14 | 选择性同步游戏数据、战斗模板、日常逻辑和界面修复，保留 Mac 的输入和启动方式 |
 
-以上提交是本版核对过的固定版本。仓库从独立源码快照开始，详细文件来源见[与 Mac 基线的逐文件对照](docs/develop/macos_changes.md)。
+仓库从独立源码快照开始。首次发布的来源见[与 Mac 基线的逐文件对照](docs/develop/macos_changes.md)。
+
+## 2026-12-21 战斗更新
+
+在上述基线上继续同步 [Windows 主仓 e637675 至 b6e6a4c](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/compare/e637675144b19398d38911453e51c533e3114a76...b6e6a4c547bc163b0ba927e946aefc4b6549a324) 的四项更新，保留 Mac 的结算检查、未知角色处理和键鼠输入。
+
+- [状态条修复](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/b6e6a4c547bc163b0ba927e946aefc4b6549a324)遇到没有可用像素列的画面会跳过本帧，避免战斗中断。
+- [头像和状态识别优化](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/2bbf1338967bd88f535a72e588c9a84cae82e642)减少重复的模板搜索。模板性能统计默认关闭。
+- [南宫羽轮换调整](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/936b3d46a570f7f15402a3eabe7f4238348d4dc9)连同[后续修复](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/9801abf0661f0961363c5c3fea91e5179bfed35d)一起合入，保留知更鸟、橘福福、洛克茜和后台锋御切入逻辑。
+
+测试范围及挽昼部分形态的模板限制见[战斗识别说明](docs/develop/zzz/auto_battle.md)。
 
 ## 相对 Mac 上游的改动
 
