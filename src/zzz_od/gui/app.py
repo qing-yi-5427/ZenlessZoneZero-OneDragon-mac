@@ -349,12 +349,10 @@ def main() -> None:
 
         from pathlib import Path
 
-        from PySide6.QtGui import QIcon
-
         from zzz_od.gui.mac_dock import set_dock_icon
 
         icon_file = Path(__file__).resolve().parents[3] / 'assets/ui/logo.ico'
-        app.setWindowIcon(QIcon(str(icon_file)))
+        # 主窗口已有图标。Dock 只走 AppKit，避免 Qt 在转换 CGImage 时崩溃。
         set_dock_icon(icon_file)
 
         NSRunningApplication.currentApplication().activateWithOptions_(

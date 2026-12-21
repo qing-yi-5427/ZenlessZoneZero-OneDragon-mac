@@ -11,13 +11,14 @@
 
 仓库从独立源码快照开始。首次发布的来源见[与 Mac 基线的逐文件对照](docs/develop/macos_changes.md)。
 
-## 2026-12-21 战斗更新
+## 2026-12-21 战斗与启动更新
 
 在上述基线上继续同步 [Windows 主仓 e637675 至 b6e6a4c](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/compare/e637675144b19398d38911453e51c533e3114a76...b6e6a4c547bc163b0ba927e946aefc4b6549a324) 的四项更新，保留 Mac 的结算检查、未知角色处理和键鼠输入。
 
 - [状态条修复](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/b6e6a4c547bc163b0ba927e946aefc4b6549a324)遇到没有可用像素列的画面会跳过本帧，避免战斗中断。
 - [头像和状态识别优化](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/2bbf1338967bd88f535a72e588c9a84cae82e642)减少重复的模板搜索。模板性能统计默认关闭。
 - [南宫羽轮换调整](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/936b3d46a570f7f15402a3eabe7f4238348d4dc9)连同[后续修复](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/9801abf0661f0961363c5c3fea91e5179bfed35d)一起合入，保留知更鸟、橘福福、洛克茜和后台锋御切入逻辑。
+- 本版另修复了 macOS 启动时设置应用图标可能引发的崩溃。Dock 图标由 AppKit 设置，窗口图标仍由 Qt 管理。
 
 测试范围及挽昼部分形态的模板限制见[战斗识别说明](docs/develop/zzz/auto_battle.md)。
 
