@@ -442,6 +442,22 @@ class OneDragonContext(ContextEventBus, OneDragonEnvContext):
         :param key: 按键
         :return:
         """
+        if getattr(self, 'playcover_session', None) is not None:
+            import os
+
+            from AppKit import NSWorkspace
+
+            # 桌面其他应用的按键不应启动、暂停或触发 F11 截图。
+            front = NSWorkspace.sharedWorkspace().frontmostApplication()
+            if not front or front.processIdentifier() != os.getpid():
+                return
+            if getattr(self, 'playcover_input_reserved', False):
+                # 仅在一条龙本身位于前台时响应停止和暂停，不触发截图或另起任务。
+                if key == self.key_stop_running:
+                    self.playcover_session.interrupt_background()
+                elif key == self.key_start_running and not self.run_context.is_context_stop:
+                    self.run_context.switch_context_pause_and_run()
+                return
         # log.info('按键 %s' % key)
         if key == self.key_start_running:
             self.run_context.switch_context_pause_and_run()
@@ -614,6 +630,9 @@ class OneDragonContext(ContextEventBus, OneDragonEnvContext):
         启动按键监听器 可以重复调用
         已经启动或关闭流程开始后 不会再启动
         """
+        if getattr(self, 'playcover_session', None) is not None:
+            # 后台模式仅由 Qt 处理助手窗口快捷键，完全不启动系统级监听。
+            return
         if self._btn_listener_started or self._btn_listener_closed:
             return
 
@@ -628,7 +647,8 @@ class OneDragonContext(ContextEventBus, OneDragonEnvContext):
             return
 
         self._btn_listener_closed = True
-        self.btn_listener.stop()
+        if self._btn_listener_started:
+            self.btn_listener.stop()
 
     def after_app_shutdown(self) -> None:
         """

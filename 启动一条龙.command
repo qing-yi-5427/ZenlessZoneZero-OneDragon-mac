@@ -39,51 +39,65 @@ if [[ ! -x "$PROJECT_DIR/.venv/bin/python" ]]; then
     exit 1
 fi
 
-if ! "$PROJECT_DIR/tools/macos/build_vhid_click_client.sh"; then
-    echo "虚拟 HID 点击客户端构建失败。"
-    read -r -p "按 Enter 键关闭此窗口..." || true
-    exit 1
-fi
-
-echo "需要管理员授权启动 Karabiner 虚拟 HID 客户端；一条龙图形界面仍以当前用户运行。"
-if ! sudo -v; then
-    echo "未获得虚拟 HID 客户端所需的管理员授权，已取消启动。"
-    read -r -p "按 Enter 键关闭此窗口..." || true
-    exit 1
-fi
-
-VHID_DAEMON_STARTED=0
-VHID_DAEMON="/Library/Application Support/org.pqrs/Karabiner-DriverKit-VirtualHIDDevice/Applications/Karabiner-VirtualHIDDevice-Daemon.app/Contents/MacOS/Karabiner-VirtualHIDDevice-Daemon"
-if ! pgrep -f "Karabiner-VirtualHIDDevice-Daemon" >/dev/null 2>&1; then
-    if [[ ! -x "$VHID_DAEMON" ]]; then
-        echo "找不到 Karabiner 虚拟 HID 守护进程：$VHID_DAEMON"
-        echo "请先安装并批准 Karabiner-DriverKit-VirtualHIDDevice。"
-        read -r -p "按 Enter 键关闭此窗口..." || true
-        exit 1
-    fi
-    echo "Karabiner 虚拟 HID 守护进程未运行，正在本终端后台启动（脚本退出时自动关闭）。"
-    sudo "$VHID_DAEMON" >/tmp/od_vhid_daemon.log 2>&1 &
-    VHID_DAEMON_STARTED=1
-    for _ in $(seq 1 60); do
-        if pgrep -f "Karabiner-VirtualHIDDevice-Daemon" >/dev/null 2>&1; then
-            break
+MODE="--background"
+case "${1:-}" in
+    ""|--background)
+        echo "启动后台键鼠模式。请先退出手动打开的绝区零，日常由一条龙启动游戏。"
+        "$PROJECT_DIR/tools/macos/build_window_audio.sh"
+        ;;
+    --foreground)
+        MODE="--foreground"
+        if ! "$PROJECT_DIR/tools/macos/build_vhid_click_client.sh"; then
+            echo "虚拟 HID 点击客户端构建失败。"
+            read -r -p "按 Enter 键关闭此窗口..." || true
+            exit 1
         fi
-        sleep 0.5
-    done
-    if ! pgrep -f "Karabiner-VirtualHIDDevice-Daemon" >/dev/null 2>&1; then
-        echo "守护进程未能启动，日志：/tmp/od_vhid_daemon.log"
-        read -r -p "按 Enter 键关闭此窗口..." || true
-        exit 1
-    fi
-    sleep 2
-fi
 
-cleanup_vhid_daemon() {
-    if [[ "$VHID_DAEMON_STARTED" -eq 1 ]]; then
-        sudo -n pkill -f "Karabiner-VirtualHIDDevice-Daemon" >/dev/null 2>&1 || true
-    fi
-}
-trap cleanup_vhid_daemon EXIT
+        echo "需要管理员授权启动 Karabiner 虚拟 HID 客户端；一条龙图形界面仍以当前用户运行。"
+        if ! sudo -v; then
+            echo "未获得虚拟 HID 客户端所需的管理员授权，已取消启动。"
+            read -r -p "按 Enter 键关闭此窗口..." || true
+            exit 1
+        fi
+
+        VHID_DAEMON_STARTED=0
+        VHID_DAEMON="/Library/Application Support/org.pqrs/Karabiner-DriverKit-VirtualHIDDevice/Applications/Karabiner-VirtualHIDDevice-Daemon.app/Contents/MacOS/Karabiner-VirtualHIDDevice-Daemon"
+        if ! pgrep -f "Karabiner-VirtualHIDDevice-Daemon" >/dev/null 2>&1; then
+            if [[ ! -x "$VHID_DAEMON" ]]; then
+                echo "找不到 Karabiner 虚拟 HID 守护进程：$VHID_DAEMON"
+                echo "请先安装并批准 Karabiner-DriverKit-VirtualHIDDevice。"
+                read -r -p "按 Enter 键关闭此窗口..." || true
+                exit 1
+            fi
+            echo "Karabiner 虚拟 HID 守护进程未运行，正在本终端后台启动（脚本退出时自动关闭）。"
+            sudo "$VHID_DAEMON" >/tmp/od_vhid_daemon.log 2>&1 &
+            VHID_DAEMON_STARTED=1
+            for _ in $(seq 1 60); do
+                if pgrep -f "Karabiner-VirtualHIDDevice-Daemon" >/dev/null 2>&1; then
+                    break
+                fi
+                sleep 0.5
+            done
+            if ! pgrep -f "Karabiner-VirtualHIDDevice-Daemon" >/dev/null 2>&1; then
+                echo "守护进程未能启动，日志：/tmp/od_vhid_daemon.log"
+                read -r -p "按 Enter 键关闭此窗口..." || true
+                exit 1
+            fi
+            sleep 2
+        fi
+
+        cleanup_vhid_daemon() {
+            if [[ "$VHID_DAEMON_STARTED" -eq 1 ]]; then
+                sudo -n pkill -f "Karabiner-VirtualHIDDevice-Daemon" >/dev/null 2>&1 || true
+            fi
+        }
+        trap cleanup_vhid_daemon EXIT
+        ;;
+    *)
+        echo "用法  ./启动一条龙.command [--background|--foreground]" >&2
+        exit 2
+        ;;
+esac
 
 UV_ARGS=(run --project "$PROJECT_DIR" --no-sync)
 if [[ -f "$PROJECT_DIR/.env" ]]; then
@@ -101,12 +115,12 @@ if [[ ! -x "$GUI_BIN" || -L "$GUI_BIN" ]] || ! /usr/bin/cmp -s "$PYTHON_BIN" "$G
         GUI_BIN="$PYTHON_BIN"
     fi
 fi
-UV_ARGS+=("$GUI_BIN" "$PROJECT_DIR/src/zzz_od/gui/app.py")
+UV_ARGS+=("$GUI_BIN" "$PROJECT_DIR/src/zzz_od/gui/app.py" "$MODE")
 
 USER_PATH="$USER_HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$(dirname "$UV_BIN")"
 
 cd "$PROJECT_DIR"
-echo "以当前登录用户启动一条龙。首次使用时，请按 macOS 提示为实际运行程序授予屏幕录制和辅助功能权限。"
+echo "以当前登录用户启动一条龙。首次使用时，请按 macOS 提示为实际运行程序授予屏幕与系统录音权限。前台模式另需辅助功能。"
 if /usr/bin/env \
     "HOME=$USER_HOME" \
     "PATH=$USER_PATH" \

@@ -48,7 +48,10 @@ class AppRunner(QThread):
         self.ctx.run_context.event_bus.listen_event(ApplicationRunContextStateEventEnum.STOP, self._on_state_changed)
         self.ctx.run_context.event_bus.listen_event(ApplicationRunContextStateEventEnum.RESUME, self._on_state_changed)
 
-        self.run_result = self.ctx.run_context.run_application(
+        # 后台日常在首次初始化控制器前进入专用会话，不激活游戏窗口。
+        session = getattr(self.ctx, 'playcover_session', None)
+        run = session.run_gui if session is not None else self.ctx.run_context.run_application
+        self.run_result = run(
             app_id=self.app_id,
             instance_idx=self.ctx.current_instance_idx,
             group_id=application_const.DEFAULT_GROUP_ID,
@@ -128,6 +131,9 @@ class AppRunInterface(VerticalScrollInterface):
 
         self.app_runner = AppRunner(self.ctx)
         self.app_runner.state_changed.connect(self.on_context_state_changed)
+        if getattr(self.ctx, 'playcover_session', None) is not None:
+            self.app_runner.started.connect(self.on_context_state_changed)
+            self.app_runner.finished.connect(self.on_context_state_changed)
 
         widget_at_bottom = self.get_widget_at_bottom()
         if widget_at_bottom is not None:
@@ -180,6 +186,13 @@ class AppRunInterface(VerticalScrollInterface):
         按运行状态更新显示
         :return:
         """
+        if getattr(self.ctx, 'playcover_session', None) is not None:
+            preparing = self.app_runner.isRunning() and self.ctx.run_context.is_context_stop
+            self.start_btn.setEnabled(not preparing)
+            if preparing:
+                self.state_text.setText('后台键鼠正在连接或退出游戏，可按停止')
+                self.log_card.start()
+                return
         if self.ctx.run_context.is_context_running:
             text = gt('暂停')
             icon = FluentIcon.PAUSE
@@ -204,6 +217,9 @@ class AppRunInterface(VerticalScrollInterface):
             self.ctx.run_context.switch_context_pause_and_run()
 
     def _on_stop_clicked(self) -> None:
+        session = getattr(self.ctx, 'playcover_session', None)
+        if session is not None and session.interrupt_background():
+            return
         self.ctx.run_context.stop_running()
 
 

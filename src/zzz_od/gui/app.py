@@ -75,6 +75,7 @@ try:
                 win_title=(
                     f'{gt(ctx.project_config.project_name)} '
                     f'{ctx.one_dragon_config.current_active_instance.name}'
+                    + (' · 后台键鼠' if getattr(ctx, 'playcover_session', None) is not None else '')
                 ),
                 project_config=ctx.project_config,
                 app_icon="logo.ico",
@@ -244,7 +245,8 @@ try:
             """
             project_name = gt(self.ctx.project_config.project_name)
             instance_name = self.ctx.one_dragon_config.current_active_instance.name
-            self.setWindowTitle(f'{project_name} {instance_name}')
+            suffix = ' · 后台键鼠' if getattr(self.ctx, 'playcover_session', None) is not None else ''
+            self.setWindowTitle(f'{project_name} {instance_name}{suffix}')
 
         def _update_version(self, versions: tuple[str, str, str]) -> None:
             """
@@ -273,6 +275,11 @@ try:
 
         def closeEvent(self, event: QCloseEvent) -> None:
             """窗口关闭事件"""
+            session = getattr(self.ctx, 'playcover_session', None)
+            if session is not None and session.interrupt_background():
+                event.ignore()
+                QTimer.singleShot(500, self.close)
+                return
             super().closeEvent(event)
             if not event.isAccepted():
                 return
@@ -332,6 +339,12 @@ def main() -> None:
     app.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
 
     _ctx = ZContext()
+    session = None
+    if sys.platform == 'darwin' and '--foreground' not in sys.argv:
+        from zzz_od.playcover_input.session import DailyController
+
+        session = DailyController(_ctx)
+        _ctx.playcover_session = session
 
     # 设置主题
     setTheme(Theme[_ctx.custom_config.theme.upper()])
@@ -339,15 +352,28 @@ def main() -> None:
     # 创建并显示主窗口
     w = AppWindow(_ctx)
 
+    if session is not None:
+        from PySide6.QtGui import QKeySequence, QShortcut
+
+        # 键盘快捷键只在助手本身获得焦点时生效，不监听用户在其他软件中的输入。
+        for key in (_ctx.key_start_running, _ctx.key_stop_running):
+            shortcut = QShortcut(QKeySequence(key.upper()), w)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(lambda k=key: _ctx._on_key_press(k))
+        monitor = QTimer(w)
+        monitor.timeout.connect(session.poll)
+        monitor.start(250)
+        app.aboutToQuit.connect(session.interrupt_background)
+
     w.show()
     w.activateWindow()
     if sys.platform == 'darwin':
+        from pathlib import Path
+
         from AppKit import (
             NSApplicationActivateIgnoringOtherApps,
             NSRunningApplication,
         )
-
-        from pathlib import Path
 
         from zzz_od.gui.mac_dock import set_dock_icon
 

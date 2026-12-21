@@ -1,4 +1,4 @@
-"""PlayCover 键鼠布局下，前台战斗与焦点检查。"""
+"""PlayCover 键鼠布局下，战斗与输入通道检查。"""
 from __future__ import annotations
 
 import sys
@@ -6,6 +6,7 @@ import time
 from typing import TYPE_CHECKING
 
 from one_dragon.utils.log_utils import log
+from zzz_od.controller.playcover_control import can_control
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -22,7 +23,7 @@ TOUCH = PLAYCOVER_LAYOUT == 'touch'
 
 
 def active(ctx: ZContext) -> bool:
-    if not ctx.run_context.is_context_running or not ctx.controller.game_win.is_win_active:
+    if not ctx.run_context.is_context_running or not can_control(ctx):
         return False
     if sys.platform == 'darwin':
         import Quartz
@@ -34,7 +35,7 @@ def active(ctx: ZContext) -> bool:
 
 def press(ctx: ZContext, key: str, delay: float = 1.5) -> None:
     if not active(ctx):
-        raise ValueError('游戏不在前台，已停止按键')
+        raise ValueError('游戏输入不可用，已停止按键')
     ctx.controller.btn_press(key, press_time=0.16)
     time.sleep(delay)
 

@@ -11,7 +11,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from enum import Enum, IntEnum
 from math import gcd
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 
 import numpy as np
 from cv2.typing import MatLike
@@ -34,6 +34,14 @@ if TYPE_CHECKING:
 # 创建一个线程池执行器，用于异步执行任务
 _dodge_check_executor = ThreadPoolExecutor(thread_name_prefix='od_dodge_check', max_workers=16)
 
+class GameAudioStream(Protocol):
+    """窗口专用音频流，未成功绑定游戏时须直接报告异常。"""
+
+    def start(self, sample_rate: int) -> None: ...
+    def read(self, count: int, timeout_ms: int) -> np.ndarray: ...
+    def close(self) -> None: ...
+
+
 class AudioRecorder:
     """
     音频录制类，用于录制和处理音频数据。
@@ -44,6 +52,7 @@ class AudioRecorder:
             error_callback: Callable[[RuntimeError], None] | None = None,
             hwnd_getter: Callable[[], int | None] | None = None,
     ) -> None:
+        self.game_audio: Callable[[], GameAudioStream | None] | None = None
         self.running: bool = False  # 标记录制是否正在运行
         self._run_lock = threading.Lock()  # 用于线程安全的锁
         self._error_callback: Callable[[RuntimeError], None] | None = error_callback
@@ -84,8 +93,32 @@ class AudioRecorder:
             self.running = True
 
         self.latest_audio = np.zeros(self._sample_rate // 2)  # 初始化音频数据缓冲区，长度为0.5秒
-        future = _dodge_check_executor.submit(self._record_loop)
+        # 在提交前冻结目标，录音线程即使晚启动也不能改用系统混音。
+        try:
+            stream = self.game_audio() if sys.platform == 'darwin' and self.game_audio else None
+        except Exception:
+            self.running = False
+            raise
+        future = (_dodge_check_executor.submit(self._record_game_stream, stream)
+                  if stream is not None else _dodge_check_executor.submit(self._record_loop))
         future.add_done_callback(thread_utils.handle_future_result)
+
+    def _record_game_stream(self, stream: GameAudioStream) -> None:
+        """后台战斗只读取本轮绝区零进程的声音，断流后关闭声音闪避。"""
+        try:
+            stream.start(self._sample_rate)
+            log.info('已启用绝区零专用进程声音采集')
+            while self.running:
+                samples = stream.read(self._chunk_size, 50)
+                if len(samples):
+                    self._push_audio(samples)
+        except Exception as exc:
+            log.warning('本轮进程声音不可用，未开启系统混音', exc_info=True)
+            if self._error_callback is not None:
+                self._error_callback(RuntimeError(str(exc)))
+        finally:
+            stream.close()
+            self.running = False
 
     def _record_loop(self) -> None:
         """
@@ -355,6 +388,7 @@ class AutoBattleDodgeContext:
 
         self._flash_model: FlashClassifier | None = None  # 闪避分类器
         self._audio_recorder: AudioRecorder = AudioRecorder(self._on_audio_record_error, self._get_game_hwnd)  # 音频录制器
+        self._audio_recorder.game_audio = self._game_audio
         self._audio_template_fft: np.ndarray | None = None  # 补零后模板的频域数据
         self._audio_corr_mask: np.ndarray | None = None  # 各模板相关结果的有效区间
         self._audio_corr_denominator: np.ndarray | None = None  # 各模板相关系数分母
@@ -374,6 +408,13 @@ class AutoBattleDodgeContext:
 
         # 最近一次命中音频模板的时间，保留给后续事件判断使用
         self._last_audio_event_time: float = 0
+
+    def _game_audio(self) -> GameAudioStream | None:
+        """私有控制器必须提供独立的音频通道。"""
+        ctl = self.ctx.controller
+        if getattr(ctl, 'has_private_input', False) is True:
+            return ctl.private_audio_stream()
+        return None
 
     def _get_game_hwnd(self) -> int | None:
         """获取游戏窗口句柄，用于按进程录制音频。"""

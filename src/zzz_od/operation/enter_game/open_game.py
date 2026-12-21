@@ -23,6 +23,8 @@ class OpenGame(Operation):
     @operation_node(name='打开游戏', is_start_node=True, screenshot_before_round=False)
     def open_game(self) -> OperationRoundResult:
         """macOS 启动配置的 .app 游戏应用，Windows 启动游戏程序。"""
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            return self.round_fail('后台游戏由当前会话管理，不重复打开窗口')
         if self.ctx.game_account_config.game_path == '':
             return self.round_fail('未配置游戏路径，请前往 [ 账户管理 ] -> [ 游戏路径 ] 手动设置')
         full_path = self.ctx.game_account_config.game_path

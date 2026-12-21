@@ -182,6 +182,9 @@ class OneDragonRunInterface(SplitAppRunInterface):
         if self.app_runner.app_id != self.app_id:
             return
         after_done = self.ctx.one_dragon_config.after_done
+        if getattr(self.ctx, 'playcover_session', None) is not None:
+            # 由本轮会话按 PID 关闭游戏，避免重复退出或影响正在使用电脑的人。
+            return
         if after_done == AfterDoneOpEnum.NONE.value.value:
             return
         execute_after_done(

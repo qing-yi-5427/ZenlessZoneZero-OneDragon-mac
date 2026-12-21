@@ -22,6 +22,8 @@ class SwitchAccount(ZOperation):
 
     @operation_node(name='打开菜单', is_start_node=True)
     def open_menu(self) -> OperationRoundResult:
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            return self.round_fail('后台日常不切换账号')
         if not self.ctx.game_account_config.has_login_info:
             log.warning('多账户切换未配置完整登录信息，后续登录可能失败')
         op = GotoMenu(self.ctx)
@@ -77,6 +79,8 @@ class SwitchAccount(ZOperation):
     # B服登录后恢复原有截图方法
     # noinspection PyUnusedLocal
     def restore_screenshot_func(self, result: OperationResult) -> None:
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            return
         if self.ctx.game_account_config.game_region == GameRegionEnum.CNB.value.value:
             log.info('B服登录结束, 恢复原来的截图方式: ' + self.screenshot_func)
             self.ctx.controller.screenshot_controller.init_screenshot(self.screenshot_func)

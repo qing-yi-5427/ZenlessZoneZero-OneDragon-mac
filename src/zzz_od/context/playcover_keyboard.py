@@ -12,6 +12,7 @@ from one_dragon.base.screen.screen_utils import (
     is_target_screen,
 )
 from zzz_od.context.zzz_context import ZContext
+from zzz_od.controller.playcover_control import can_control
 
 
 class KeyboardScreens:
@@ -59,6 +60,9 @@ class KeyboardScreens:
             or not self.ctx.run_context.is_context_running
         ):
             return False
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            # 后台坐标以游戏内容左上角为原点。真实鼠标所在位置不参与判断。
+            return bool(pos and 0 <= pos.x < 1920 and 0 <= pos.y < 1080 and can_control(self.ctx))
         window = self.ctx.controller.game_win
         if (
             not window.is_win_valid

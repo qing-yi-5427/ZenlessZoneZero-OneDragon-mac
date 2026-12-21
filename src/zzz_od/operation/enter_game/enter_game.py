@@ -23,6 +23,7 @@ from one_dragon.utils import cv2_utils, str_utils
 from one_dragon.utils.i18_utils import gt
 from one_dragon.utils.log_utils import log
 from zzz_od.context.zzz_context import ZContext
+from zzz_od.controller.playcover_control import can_control
 from zzz_od.operation.zzz_operation import ZOperation
 
 
@@ -72,6 +73,8 @@ class EnterGame(ZOperation):
         self._title_taps = 0
         self.interact_ignore_word_list.clear()
 
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            return
         # B服登录时采用BitBlt截图
         if self.ctx.game_account_config.game_region == GameRegionEnum.CNB.value.value:
             log.info('检测到B服登录, 使用Bitblt截图方式')
@@ -88,6 +91,10 @@ class EnterGame(ZOperation):
     def check_screen(self) -> OperationRoundResult:
         # self.screenshot()
         # cv2_utils.show_image(self.last_screenshot, win_name='debug', wait=1)
+
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            # 专用会话在启动阶段已核对街区。中途掉线时禁止改用普通登录及剪贴板。
+            return self.round_fail('后台日常中途返回登录画面，已停止')
 
         if self.last_screenshot is None:
             return self.round_retry('未获取到游戏截图', wait=1)
@@ -185,6 +192,8 @@ class EnterGame(ZOperation):
     @node_from(from_name='画面识别', status='国服-账号密码')
     @operation_node(name='国服-输入账号密码')
     def input_account_password(self) -> OperationRoundResult:
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            return self.round_fail('后台会话不输入账号密码')
         if self.ctx.game_account_config.account == '' or self.ctx.game_account_config.password == '':
             return self.round_fail('未配置账号密码')
         if len(self.ctx.game_account_config.account) <= 3 or len(self.ctx.game_account_config.password) <= 3:
@@ -222,6 +231,8 @@ class EnterGame(ZOperation):
         所有按钮跟原来的有偏差
         @return:
         """
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            return self.round_fail('后台会话不输入账号密码')
         if self.ctx.game_account_config.account == '' or self.ctx.game_account_config.password == '':
             return self.round_fail('未配置账号密码')
         if len(self.ctx.game_account_config.account) <= 3 or len(self.ctx.game_account_config.password) <= 3:
@@ -294,6 +305,8 @@ class EnterGame(ZOperation):
     @node_from(from_name='画面识别', status='国际服-密码输入区域')
     @operation_node(name='国际服-输入账号密码')
     def input_account_password_intl(self) -> OperationRoundResult:
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            return self.round_fail('后台会话不输入账号密码')
         if self.ctx.game_account_config.account == '' or self.ctx.game_account_config.password == '':
             return self.round_fail('未配置账号密码')
         if len(self.ctx.game_account_config.account) <= 3 or len(self.ctx.game_account_config.password) <= 3:
@@ -645,8 +658,8 @@ class EnterGame(ZOperation):
                 return self.round_fail('屏幕共享虚拟显示器下标题页无响应，请检查本机鼠标输入')
             return self.round_fail('标题页无响应，停止重复点击')
         self._title_taps += 1
-        if not self.ctx.controller.game_win.is_win_active:
-            return self.round_fail('登录时游戏失去焦点')
+        if not can_control(self.ctx):
+            return self.round_fail('登录时游戏输入已停止')
         result = self.round_by_click_area('打开游戏', '点击进入游戏')
         if not result.is_success:
             return result
@@ -798,6 +811,8 @@ class EnterGame(ZOperation):
     # B服登录后恢复原有截图方法
     # noinspection PyUnusedLocal
     def restore_screenshot_func(self, result: OperationResult) -> None:
+        if getattr(self.ctx.controller, 'has_private_input', False) is True:
+            return
         if self.ctx.game_account_config.game_region == GameRegionEnum.CNB.value.value:
             log.info('B服登录结束, 恢复原来的截图方式: ' + self.screenshot_func)
             self.ctx.controller.screenshot_controller.init_screenshot(self.screenshot_func)

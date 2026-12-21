@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, ClassVar
 from one_dragon.base.geometry.point import Point
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.utils.log_utils import log
+from zzz_od.controller.playcover_control import can_control
 from zzz_od.operation.zzz_operation import ZOperation
 
 if TYPE_CHECKING:
@@ -310,9 +311,16 @@ class PlayCoverDaily(ZOperation):
 
     def joystick(self, side: bool = False) -> bool:
         """使用屏幕摇杆短推，按住期间不重复定位鼠标。"""
+        ctl = self.ctx.controller
+        if getattr(ctl, 'has_private_input', False) is True:
+            if not self.ctx.run_context.is_context_running or not can_control(self.ctx):
+                return False
+            target = Point(600, 748) if side else Point(527 if self.shop == 'random_play' else 435, 618)
+            ctl.drag_to(target, Point(435, 773), 0.42 if side else 0.62)
+            return True
+
         import pyautogui
 
-        ctl = self.ctx.controller
         window = ctl.game_win
         start = window.game2win_pos(Point(435, 773))
         end = window.game2win_pos(
@@ -341,7 +349,7 @@ class PlayCoverDaily(ZOperation):
     def advance(self) -> OperationRoundResult:
         if (
             not self.ctx.run_context.is_context_running
-            or not self.ctx.controller.game_win.is_win_active
+            or not can_control(self.ctx)
         ):
             return self.round_fail('游戏不在前台')
         im = self.last_screenshot
@@ -370,7 +378,7 @@ class PlayCoverDaily(ZOperation):
             return self.round_fail(action + '后画面未变化')
         if (
             not self.ctx.run_context.is_context_running
-            or not self.ctx.controller.game_win.is_win_active
+            or not can_control(self.ctx)
         ):
             return self.round_fail('游戏不在前台')
         self.tried[action] = self.tried.get(action, 0) + 1

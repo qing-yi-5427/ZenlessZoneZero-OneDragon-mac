@@ -69,6 +69,13 @@ class GroupApplication(Application):
             return self.round_success(status=GroupApplication.STATUS_ALL_DONE)
 
         config_item = self._group_config.app_list[self._current_app_idx]
+        session = getattr(self.ctx, 'playcover_session', None)
+        if session is not None and getattr(session, 'active', False) is True:
+            if not config_item.enabled:
+                self._current_app_idx += 1
+                return self.round_success(status='未启用该应用')
+            if not session.permits(config_item.app_id):
+                return self.round_fail(status='运行中日常或实例已改变，已停止')
         app = self.ctx.run_context.get_application(
             app_id=config_item.app_id,
             instance_idx=self.ctx.current_instance_idx,
