@@ -10,12 +10,16 @@ import numpy as np
 
 from one_dragon.base.geometry.point import Point
 from one_dragon.utils.log_utils import log
+from zzz_od.application.one_dragon_app.round_album import capture as save_receipt
+from zzz_od.application.one_dragon_app.round_album import reward
+from zzz_od.application.one_dragon_app.round_details import DETAILS, note
 from zzz_od.auto_battle.playcover_native import active
 
 if TYPE_CHECKING:
     from cv2.typing import MatLike
 
     from zzz_od.context.zzz_context import ZContext
+    from zzz_od.operation.zzz_operation import ZOperation
 
 UNKNOWN = '状态未确认'
 EMPTY = '无待领奖励'
@@ -149,8 +153,54 @@ def recheck(op, page: str) -> str:
         return UNKNOWN
     if page == '丽都周纪' and weekly_rows(initial) != weekly_rows(op.last_screenshot):
         return UNKNOWN
+    if DETAILS.get() is not None:
+        # 只观察两张已有截图，汇总失败不能影响游戏流程。
+        try:
+            _record_reward(op, page, first, initial)
+            save_receipt(page, op.last_screenshot, DETAILS.get().get(page, ''))
+        except Exception as exc:
+            note(page, '奖励明细未核实')
+            log.warning('奖励明细不可用 %s', type(exc).__name__)
     log.info('日常双帧复核 %s %s', page, first)
     return first
+
+
+def _record_reward(op: ZOperation, page: str, state: str, initial: MatLike) -> None:
+    if page == '活跃度':
+        before = daily_marks(op.ctx, initial)
+        after = daily_marks(op.ctx, op.last_screenshot)
+        if before != after:
+            note(page, '各档状态未核实')
+            return
+        details = DETAILS.get()
+        key = '首次活跃度'
+        start = details.setdefault(key, ','.join(map(str, after)))
+        added = [v for v in after if str(v) not in start.split(',')]
+        text = f'{len(after)}/4 档已领'
+        if added:
+            text += '，本轮新增 ' + '、'.join(map(str, added)) + ' 档'
+        elif len(after) == 4:
+            text += '（100、200、300、400）'
+        elif after:
+            text += '（' + '、'.join(map(str, after)) + '）'
+        note(page, text)
+        return
+
+    claimed = state == EMPTY and page in getattr(op, 'reward_clicks', set())
+    if page == '丽都周纪':
+        rows = weekly_rows(initial)
+        text = f'可见 {len(rows)} 档，已领 {rows.count("已领取")} 档'
+        if '未达到' in rows:
+            text += f'，{rows.count("未达到")} 档未达到'
+        if READY in rows:
+            text += f'，{rows.count(READY)} 档待领取'
+        if claimed:
+            text += '（本轮领取后复核）'
+        note(page, text)
+    elif state == EMPTY:
+        note(page, '本轮已领，复核无剩余' if claimed else '无待领')
+    else:
+        note(page, '有待领，领取结果未核实')
 
 
 def claim_once(op, page: str, screen: str, button: str):
@@ -197,6 +247,7 @@ def claim_once(op, page: str, screen: str, button: str):
                 }.get(screen, ('快捷手册', '活跃度奖励-确认'))
                 result = op.round_by_find_and_click_area(image, *confirm)
                 if result.is_success:
+                    reward(page + '奖励', image, op.ctx.ocr)
                     op.reward_clicks.add(page + '弹窗')
                     return op.round_retry('确认奖励后回读', wait=1)
     return op.round_retry(f'{page}领取未核实', wait=0.6)

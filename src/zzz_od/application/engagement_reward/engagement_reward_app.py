@@ -5,6 +5,7 @@ from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_notify import NotifyTiming, node_notify
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
 from zzz_od.application.engagement_reward import engagement_reward_const
+from zzz_od.application.one_dragon_app.round_album import reward
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.auto_battle.playcover_native import KEYBOARD, TOUCH
 from zzz_od.context.zzz_context import ZContext
@@ -69,6 +70,7 @@ class EngagementRewardApp(ZApplication):
             return self.round_success('四档已领')
         result = self.round_by_find_and_click_area(self.last_screenshot, '快捷手册', '活跃度奖励-确认', success_wait=1, retry_wait=1)
         if result.is_success:
+            reward('活跃度奖励', self.last_screenshot, self.ctx.ocr)
             return self.round_success('日常奖励领取成功')
 
         result = self.round_by_find_area(self.last_screenshot, '快捷手册', '活跃度奖励-奖励预览')

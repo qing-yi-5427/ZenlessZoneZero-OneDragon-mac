@@ -8,6 +8,7 @@ from one_dragon.base.operation.operation_round_result import OperationRoundResul
 from one_dragon.utils.i18_utils import gt
 from zzz_od.application.charge_plan import charge_plan_const
 from zzz_od.application.charge_plan.charge_plan_config import ChargePlanConfig
+from zzz_od.application.one_dragon_app.round_album import reward
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.operation.restore_charge import RestoreCharge
 from zzz_od.operation.zzz_operation import ZOperation
@@ -38,6 +39,7 @@ class ChooseNextOrFinishAfterBattle(ZOperation):
                 result = self.round_by_find_and_click_area(self.last_screenshot, '战斗画面', '战斗结果-完成',
                                                            success_wait=5, retry_wait=1)
                 if result.is_success:
+                    self._capture_result()
                     return self.round_success(status=ChooseNextOrFinishAfterBattle.STATUS_AGENT_PLAN_FINISHED)
                 return result
 
@@ -45,11 +47,20 @@ class ChooseNextOrFinishAfterBattle(ZOperation):
             result = self.round_by_find_and_click_area(self.last_screenshot, '战斗画面', '战斗结果-再来一次',
                                                        success_wait=1, retry_wait=1)
             if result.is_success:
+                self._capture_result()
                 self.ctx.controller.mouse_move(Point(200, 200))
                 return result
 
-        return self.round_by_find_and_click_area(self.last_screenshot, '战斗画面', '战斗结果-完成',
-                                                 success_wait=5, retry_wait=1)
+        result = self.round_by_find_and_click_area(self.last_screenshot, '战斗画面', '战斗结果-完成',
+                                                   success_wait=5, retry_wait=1)
+        if result.is_success:
+            self._capture_result()
+        return result
+
+    def _capture_result(self) -> None:
+        if not getattr(self, '_captured', False):
+            reward('战斗结算', self.last_screenshot, self.ctx.ocr)
+            self._captured = True
 
     @node_from(from_name='判断再来一次', status='战斗结果-再来一次')
     @operation_node(name='恢复电量')

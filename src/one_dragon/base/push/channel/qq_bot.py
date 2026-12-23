@@ -211,7 +211,9 @@ class QQBot(PushChannel):
             if image is None:
                 continue
             ok, err = self._send_image(base_path, image, access_token, proxies)
-            if not ok:
+            if ok:
+                log.info('QQ 官方机器人%s图片发送成功', target_name)
+            else:
                 # 文本已经送达，图片失败只记警告，不把整次推送判为失败
                 log.warning(f"QQ 官方机器人{target_name}图片发送失败，已降级为纯文本：{err}")
 

@@ -7,6 +7,7 @@ from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_notify import NotifyTiming, node_notify
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
+from zzz_od.application.one_dragon_app.round_album import capture as save_receipt
 from zzz_od.application.trigrams_collection import trigrams_collection_const
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.context.zzz_context import ZContext
@@ -78,6 +79,7 @@ class TrigramsCollectionApp(ZApplication):
             self.ctx.controller.drag_to(start=end, end=start, duration=1)
             return self.round_wait(status=word)
         elif word == '确认':
+            save_receipt('每日抽签', self.last_screenshot, '卦象集录')
             self.claim_reward = True
             area: Point = mrl.max.center
             area = area.__add__(offset)

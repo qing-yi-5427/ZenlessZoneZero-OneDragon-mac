@@ -7,6 +7,7 @@ import os
 import subprocess
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,7 @@ from one_dragon.base.operation.application.application_run_context import (
     RunFinishReason,
 )
 from one_dragon.utils.log_utils import log
+from zzz_od.application.one_dragon_app.qq_report import DailyReport
 from zzz_od.playcover_input.controller import PrivateZPcController
 from zzz_od.playcover_input.recognition import Reader, enter_world
 from zzz_od.playcover_input.runtime import Game, pump
@@ -206,20 +208,29 @@ class DailyController:
             lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with objc.autorelease_pool(), lock.open('a') as handle:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                try:
-                    log.info('正在启动后台绝区零，加载期间可按停止')
-                    self._open()
-                    self._check_task(app_id, instance_idx, group_id)
-                    self.game.guard()
-                    result = self.ctx.run_context.run_application(
-                        app_id, instance_idx, group_id
-                    )
-                    if self.cancel.is_set():
-                        result = ApplicationRunResult(
-                            RunFinishReason.STOPPED, app_id, instance_idx, group_id
+                # 整轮在启动前收集月卡回执，退出确认后再推送。单独启动应用沿用原设置。
+                full = app_id == application_const.ONE_DRAGON_APP_ID
+                with DailyReport('一条龙', ctx=self.ctx) if full else nullcontext() as report:
+                    try:
+                        log.info('正在启动后台绝区零，加载期间可按停止')
+                        self._open()
+                        if report is not None:
+                            report.launched = True
+                        self._check_task(app_id, instance_idx, group_id)
+                        self.game.guard()
+                        result = self.ctx.run_context.run_application(
+                            app_id, instance_idx, group_id
                         )
-                finally:
-                    self._close()
+                        if self.cancel.is_set():
+                            result = ApplicationRunResult(
+                                RunFinishReason.STOPPED, app_id, instance_idx, group_id
+                            )
+                    finally:
+                        self._close()
+                        if report is not None and report.launched:
+                            report.closed = True
+                    if report is not None:
+                        report.complete = result.finish_reason == RunFinishReason.COMPLETED
         except Exception as exc:
             log.error('本轮绝区零后台任务停止 %s', exc, exc_info=True)
             if result.finish_reason == RunFinishReason.COMPLETED:

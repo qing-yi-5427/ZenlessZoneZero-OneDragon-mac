@@ -18,7 +18,13 @@ from zzz_od.application.charge_plan.charge_plan_config import (
     RestoreChargeEnum,
 )
 from zzz_od.application.charge_plan.charge_plan_run_record import ChargePlanRunRecord
-from zzz_od.application.charge_plan.plan_policy import next_with_remaining, patrol_bonus, rotate_material, validate_plan
+from zzz_od.application.charge_plan.plan_policy import (
+    next_with_remaining,
+    patrol_bonus,
+    rotate_material,
+    validate_plan,
+)
+from zzz_od.application.one_dragon_app.round_album import capture as save_receipt
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.context.zzz_context import ZContext
 from zzz_od.operation.back_to_normal_world import BackToNormalWorld
@@ -105,6 +111,7 @@ class ChargePlanApp(ZApplication):
         self.plan_day = current_dt
         self.signature = self.config.target_signature()
         self.summary = {'id': uuid.uuid4().hex, 'counts': {}, 'finished': False}
+        self.activity_id = None
         self.run_record.update('power_summary', deepcopy(self.summary))
         try:
             validate_plan(
@@ -211,6 +218,10 @@ class ChargePlanApp(ZApplication):
         self.pending_drop = False
         self.summary.setdefault('first', battery_charge)
         self.summary['last'] = battery_charge
+        self.summary.setdefault('readings', []).append(
+            [battery_charge, backup_battery_charge, ether_battery]
+        )
+        save_receipt('电量', self.last_screenshot, f'剩余 {battery_charge}', repeat=True)
         self.run_record.update('power_summary', deepcopy(self.summary))
         self.battery_charge = battery_charge
         self.backup_battery_charge = backup_battery_charge
@@ -314,6 +325,7 @@ class ChargePlanApp(ZApplication):
 
             temp_plan.skipped = False
             self.temp_plan = temp_plan
+            self.activity_id = temp_plan.plan_id
             log.info('识别到%s多倍活动，计划执行%s次', category_name, executable_times)
             return self.round_success()
 
@@ -354,6 +366,15 @@ class ChargePlanApp(ZApplication):
                 else:
                     self.temp_plan = self.current_plan = goal
             if self.current_plan is None:
+                remaining = next((p for p in candidates if p.stock_goal and not p.skipped), None)
+                if remaining is None:
+                    remaining = next((p for p in candidates if p.use_remaining and not p.skipped), None)
+                if remaining and remaining.estimated_charge_power > self.battery_charge:
+                    self.summary['minimum'] = remaining.estimated_charge_power
+                elif self.config.follow_agent and self.goal_done:
+                    self.summary['stop'] = '已核对特训目标，本轮结束'
+                elif self.checked_stock:
+                    self.summary['stop'] = '库存目标已达标，保留余电'
                 return self.round_success(ChargePlanApp.STATUS_ROUND_FINISHED)
             return self.round_success()
 
@@ -388,6 +409,7 @@ class ChargePlanApp(ZApplication):
             return self.round_success()
 
         if not self.config.skip_plan:
+            self.summary['minimum'] = need_battery_charge
             return self.round_success(ChargePlanApp.STATUS_ROUND_FINISHED)
 
         self.current_plan.skipped = True
@@ -495,7 +517,13 @@ class ChargePlanApp(ZApplication):
         if self.current_plan.stock_goal and self.previous_node.is_success and self.current_plan.stock_reading:
             from zzz_od.application.charge_plan.stock_goal import limits, needed
 
-            if not needed(self.current_plan.stock_reading, limits(self.current_plan.target_quantity)):
+            item = self.current_plan
+            target = limits(item.target_quantity)
+            enough = not needed(item.stock_reading, target)
+            self.summary.setdefault('stock', {})[item.material_name] = {
+                'value': list(item.stock_reading), 'target': list(target), 'met': enough,
+            }
+            if enough:
                 self.checked_stock.add(self.current_plan.plan_id)
                 self.last_tried_plan = None
                 return self.round_success('库存已达标')
@@ -504,6 +532,20 @@ class ChargePlanApp(ZApplication):
             name = self.current_plan.mission_name or self.current_plan.mission_type_name or self.current_plan.category_name
             counts = self.summary['counts']
             counts[name] = counts.get(name, 0) + count
+            item = self.current_plan
+            if item.category_name == '实战模拟室' and str(item.card_num) in ('1', '2', '3', '4', '5'):
+                cards = self.summary.setdefault('cards', {})
+                cards[name] = cards.get(name, 0) + count * int(item.card_num)
+            self.summary.setdefault('stages', []).append({
+                'name': name, 'count': count, 'category': item.category_name,
+                'material': getattr(item, 'material_name', ''),
+                'cards': int(item.card_num) if item.category_name == '实战模拟室'
+                and str(item.card_num) in ('1', '2', '3', '4', '5') else 0,
+            })
+            if item.plan_id == self.activity_id:
+                bonus = self.summary.setdefault('bonus', {})
+                bonus[name] = bonus.get(name, 0) + count
+                self.activity_id = None
             self.run_record.update('power_summary', deepcopy(self.summary))
         if not self.previous_node.is_success or count < 1:
             return self.round_fail('未确认挑战成功，不再追加刷本')
@@ -560,6 +602,13 @@ class ChargePlanApp(ZApplication):
         op_result = op.execute()
         if op_result.success and 'last' in self.summary:
             self.summary['finished'] = True
+            self.summary['patrol'] = [
+                [p.mission_type_name, p.run_times, p.plan_times]
+                for p in self.config.plan_list if p.category_name == '区域巡防'
+                and not p.use_remaining and not p.is_agent_plan and p.plan_times > 0
+            ]
+            self.summary['daily_reset'] = self.config.daily_reset_plan_times
+            self.summary['bonus_checked'] = bool(self.bonus_seen)
             self.run_record.update('power_summary', deepcopy(self.summary))
         return self.round_by_op_result(op_result, status=f'剩余电量 {self.battery_charge}')
 

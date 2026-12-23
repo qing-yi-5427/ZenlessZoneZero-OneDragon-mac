@@ -4,6 +4,7 @@ from one_dragon.base.operation.operation_edge import node_from
 from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_notify import NotifyTiming, node_notify
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
+from zzz_od.application.one_dragon_app.round_album import capture as save_receipt
 from zzz_od.application.scratch_card import scratch_card_const
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.context.zzz_context import ZContext
@@ -120,6 +121,7 @@ class ScratchCardApp(ZApplication):
     @node_notify(when=NotifyTiming.PREVIOUS_DONE)
     @operation_node(name='返回大世界')
     def back_to_world(self) -> OperationRoundResult:
+        save_receipt('每日抽签', self.last_screenshot, '刮刮卡')
         op = BackToNormalWorld(self.ctx)
         return self.round_by_op_result(op.execute())
 

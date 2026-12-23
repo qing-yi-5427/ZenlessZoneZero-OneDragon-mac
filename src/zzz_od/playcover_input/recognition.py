@@ -10,6 +10,7 @@ import numpy as np
 
 from one_dragon.base.geometry.point import Point
 from one_dragon.base.matcher.ocr.onnx_ocr_matcher import OnnxOcrMatcher
+from zzz_od.application.one_dragon_app.round_album import capture as save_receipt
 from zzz_od.playcover_input.controller import PrivateZPcController
 from zzz_od.playcover_input.runtime import Game, emit, pump
 
@@ -144,6 +145,7 @@ def enter_world(
                 game.guard()
                 if not ctrl.click(Point(810, 312), press_time=0.14):
                     raise RuntimeError('未投递月卡到账页关闭操作')
+                save_receipt('月卡', rgb, '菲林 ×90')
                 receipt_closed = True
                 emit('zzz 已双帧核实月卡今日到账，关闭提示一次')
                 pump(1.0)

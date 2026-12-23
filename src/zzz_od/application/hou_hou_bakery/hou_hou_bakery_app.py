@@ -6,6 +6,7 @@ from one_dragon.base.operation.operation_node import operation_node
 from one_dragon.base.operation.operation_notify import NotifyTiming, node_notify
 from one_dragon.base.operation.operation_round_result import OperationRoundResult
 from zzz_od.application.hou_hou_bakery import hou_hou_bakery_const
+from zzz_od.application.one_dragon_app.round_album import capture as save_receipt
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.auto_battle.playcover_native import TOUCH
 from zzz_od.context.zzz_context import ZContext
@@ -78,12 +79,14 @@ class HouHouBakeryApp(ZApplication):
         result = self.round_by_ocr(self.last_screenshot, '同类型奖励')
         if result.is_success:
             status = '领取成功' if self.claimed else '今日已领取'
+            save_receipt('每日抽签', self.last_screenshot, status)
             return self.round_success(status=status, wait=1)
 
         # 卡片揭示 -> 点击确定
         for confirm_word in ['确定', '确认']:
             result = self.round_by_ocr_and_click(self.last_screenshot, confirm_word)
             if result.is_success:
+                save_receipt('盲盒', self.last_screenshot, '吼吼饼铺')
                 self.claimed = True
                 return self.round_wait(status=confirm_word, wait=1)
 

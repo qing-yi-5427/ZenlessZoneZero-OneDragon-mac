@@ -5,6 +5,7 @@ from zzz_od.application.daily_signin import daily_signin_const
 from zzz_od.application.daily_signin.daily_signin_config import (
     DailySignInConfig,
 )
+from zzz_od.application.one_dragon_app.round_details import note
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.context.zzz_context import ZContext
 
@@ -50,7 +51,11 @@ class DailySignInApp(ZApplication):
             group_id=self.group_id,
         )
 
-        return self.round_by_op_result(app.execute())
+        result = app.execute()
+        if result.success:
+            name = {'scratch_card': '刮刮卡', 'hou_hou_bakery': '吼吼饼铺'}.get(sub_app_id, '抽签')
+            note('每日抽签', name + '已完成')
+        return self.round_by_op_result(result)
 
 
 def __debug() -> None:

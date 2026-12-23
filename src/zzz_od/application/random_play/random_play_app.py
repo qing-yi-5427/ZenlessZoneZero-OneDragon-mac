@@ -15,6 +15,8 @@ from one_dragon.base.operation.operation_round_result import OperationRoundResul
 from one_dragon.utils import cv2_utils
 from one_dragon.utils.i18_utils import gt
 from one_dragon.utils.log_utils import log
+from zzz_od.application.one_dragon_app.round_album import capture as save_receipt
+from zzz_od.application.one_dragon_app.round_details import note
 from zzz_od.application.random_play import random_play_const
 from zzz_od.application.random_play.random_play_config import (
     RANDOM_AGENT_NAME,
@@ -156,6 +158,8 @@ class RandomPlayApp(ZApplication):
     def check_running(self) -> OperationRoundResult:
         result = self.round_by_find_area(self.last_screenshot, '影像店营业', '正在营业')
         if result.is_success:
+            save_receipt('录像店', self.last_screenshot, '正在营业')
+            note('录像店', '检查时已在营业')
             return self.round_success(RandomPlayApp.STATUS_ALREADY_RUNNING)
         result = self.round_by_find_area(self.last_screenshot, '影像店营业', '开始营业')
         if result.is_success:
@@ -422,8 +426,11 @@ class RandomPlayApp(ZApplication):
     @node_from(from_name='返回')
     @operation_node(name='开始营业')
     def start(self) -> OperationRoundResult:
-        return self.round_by_find_and_click_area(self.last_screenshot, '影像店营业', '开始营业',
-                                                 retry_wait=1)
+        result = self.round_by_find_and_click_area(self.last_screenshot, '影像店营业', '开始营业',
+                                                   retry_wait=1)
+        if result.is_success:
+            save_receipt('录像店', self.last_screenshot, '经营安排')
+        return result
 
     @node_from(from_name='开始营业')
     @operation_node(name='确认营业')
@@ -434,8 +441,12 @@ class RandomPlayApp(ZApplication):
     @node_from(from_name='确认营业')
     @operation_node(name='营业后确认')
     def confirm(self) -> OperationRoundResult:
-        return self.round_by_find_and_click_area(self.last_screenshot, '影像店营业', '营业后确认',
-                                                 retry_wait=1)
+        result = self.round_by_find_and_click_area(self.last_screenshot, '影像店营业', '营业后确认',
+                                                  retry_wait=1)
+        if result.is_success:
+            save_receipt('营业确认', self.last_screenshot, '已确认开始营业')
+            note('录像店', '已确认开始营业')
+        return result
 
     @node_from(from_name='营业后确认')
     @node_from(from_name='关闭经营页面')

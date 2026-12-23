@@ -22,6 +22,9 @@ from zzz_od.application.coffee.coffee_config import (
     CoffeeConfig,
     CoffeeTransportPoint,
 )
+from zzz_od.application.one_dragon_app.round_album import capture as save_receipt
+from zzz_od.application.one_dragon_app.round_album import reward
+from zzz_od.application.one_dragon_app.round_details import note
 from zzz_od.application.zzz_application import ZApplication
 from zzz_od.auto_battle.playcover_native import TOUCH
 from zzz_od.context.zzz_context import ZContext
@@ -283,6 +286,9 @@ class CoffeeApp(ZApplication):
         result = self.round_by_find_and_click_area(self.last_screenshot, '咖啡店', '电量确认')
 
         if result.is_success:
+            name = getattr(self.chosen_coffee, 'coffee_name', '')
+            reward('咖啡', self.last_screenshot, self.ctx.ocr, name or '回电已确认')
+            note('咖啡', (name + '，' if isinstance(name, str) and name else '') + '回电已确认')
             if self.chosen_coffee.extra:
                 return self.round_success(CoffeeApp.STATUS_EXTRA_COFFEE, wait=1)
             else:
@@ -297,6 +303,9 @@ class CoffeeApp(ZApplication):
     @node_from(from_name='移动交互', status=PlayCoverDaily.COMPLETE)
     @operation_node(name='返回大世界')
     def back_to_world(self) -> OperationRoundResult:
+        if self.previous_node.status in ('已喝过', '不可贪杯确认') and not self.had_coffee_list:
+            save_receipt('咖啡', self.last_screenshot, '今日已喝过')
+            note('咖啡', '今日已喝过，未重复点单')
         op = BackToNormalWorld(self.ctx)
         return self.round_by_op_result(op.execute())
 

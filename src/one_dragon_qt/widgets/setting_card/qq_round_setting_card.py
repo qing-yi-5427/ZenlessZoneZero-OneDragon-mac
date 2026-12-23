@@ -12,7 +12,7 @@ class QQRoundSettingCard(SwitchSettingCard):
         super().__init__(
             icon=FluentIcon.MESSAGE,
             title='整轮合并推送',
-            content='QQ 机器人在整轮结束后只发一条汇总。关闭后按各应用的通知设置推送。下轮生效。',
+            content='整轮结束后发 QQ 汇总，开启图片时附一张结算长图。关闭合并后按各应用推送。下轮生效。',
             on_text_cn='开启',
             off_text_cn='关闭',
         )
