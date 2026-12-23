@@ -74,7 +74,12 @@ class PrivateButtons(PcButtonController):
                 self.release(key)
 
     def release(self, key: str) -> None:
-        self.change(key, False)
+        # 暂停回调可能晚于会话关闭。沿用输入和通道的加锁顺序，
+        # 与关闭操作串行，停止后的松键由 Game.close 统一处理。
+        with self.game.intent, self.game.ch.lock:
+            if self.game.stop.is_set():
+                return
+            self.change(key, False)
 
     def reset(self) -> None:
         self.game.reset()

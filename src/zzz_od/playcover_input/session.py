@@ -170,7 +170,10 @@ class DailyController:
                 if (
                     self.controller is not None
                     and self.ctx.controller is self.controller
+                    and self.game is not None
+                    and self.game.ch.peer is not None
                 ):
+                    # 断连后插件已松键，重复发送可能掩盖最初的错误。
                     self.ctx.auto_battle_context.stop_auto_battle()
             finally:
                 if self.game is not None:

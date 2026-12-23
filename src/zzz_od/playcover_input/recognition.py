@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 
 import cv2
@@ -82,6 +83,22 @@ class Reader:
         self.safe(self.texts(rgb, (0, 0, 1920, 1040)))
         return True
 
+    def zzz_monthly_receipt(self, rgb: np.ndarray) -> bool:
+        """仅识别已有月卡的到账凭据，拒绝商店、购买和确认界面。"""
+        if '今日到账' not in self.texts(rgb, (676, 276, 1070, 442), 1.6):
+            return False
+        detail = self.texts(rgb, (654, 470, 1145, 680), 1.6)
+        if not any(re.fullmatch(r'月卡剩余[0-9]{1,3}天', t) for t in detail):
+            return False
+        if not any(re.fullmatch(r'[xX×]90', t) for t in detail):
+            return False
+        words = self.texts(rgb, (0, 0, 1920, 1040))
+        self.safe(words)
+        text = ''.join(words)
+        return not any(
+            t in text for t in ('订购', '续费', '续购', '立即购买', '消耗', '是否')
+        )
+
     def zzz_world(self, rgb: np.ndarray) -> bool:
         for box, factor in (((120, 10, 512, 152), 1.55), ((175, 12, 451, 142), 1.6)):
             left = ''.join(self.texts(rgb, box, factor)).upper()
@@ -99,51 +116,77 @@ class Reader:
 def enter_world(
     game: Game, reader: Reader, ctrl: PrivateZPcController, timeout: int = 150
 ) -> None:
-    """连续两次识别到标题页才点击一次，之后不重试。"""
+    """加载时只识别窗口，标题稳定后再查询游戏，最多点击一次进入。"""
     end = time.monotonic() + timeout
-    confirmed = 0
+    since = None
     clicked = False
-    activity = 0
-    stage = ''
+    receipt_closed = False
+    emit('zzz 等待标题画面（仅识别窗口）')
     while time.monotonic() < end:
-        pump(0.45)
+        pump(0.55)
         game.guard()
-        state = game.status()
-        if state.ticks <= 0:
-            continue
         try:
             rgb = ctrl.screenshot()[1]
-        except RuntimeError as ex:
-            if '没有画面' not in str(ex):
+        except RuntimeError as exc:
+            if '没有画面' not in str(exc):
                 raise
-            confirmed = 0
+            since = None
             continue
-        now = time.monotonic()
-        if state.flags & 8:  # 大世界锁定视角，具体界面稍后由助手再次识别。
-            if not reader.zzz_world(rgb):
-                if stage != 'hud':
-                    emit('绝区零等待主界面识别')
-                stage = 'hud'
+        if clicked:
+            if not receipt_closed and reader.zzz_monthly_receipt(rgb):
+                pump(0.45)
+                game.guard()
+                if not reader.zzz_monthly_receipt(ctrl.screenshot()[1]):
+                    continue
+                check = game.status()
+                if check.flags & 15 != 7 or time.monotonic() >= end:
+                    continue
+                game.guard()
+                if not ctrl.click(Point(810, 312), press_time=0.14):
+                    raise RuntimeError('未投递月卡到账页关闭操作')
+                receipt_closed = True
+                emit('zzz 已双帧核实月卡今日到账，关闭提示一次')
+                pump(1.0)
                 continue
-            emit(game.name, '已进入游戏，准备检查主界面')
-            return
-        if now - activity > 15:
-            emit(game.name, '等待进入游戏' if clicked else '等待标题画面')
-            activity = now
-        if clicked or state.flags & 15 != 7:
-            confirmed = 0
+            if reader.zzz_world(rgb) and game.status().flags & 8:
+                emit('zzz 已进入游戏，准备检查主界面')
+                return
             continue
         if not reader.title(rgb):
-            confirmed = 0
+            since = None
+            if reader.zzz_world(rgb) and game.status().flags & 8:
+                emit('zzz 已核实直接进入街区')
+                return
             continue
-        confirmed += 1
-        if confirmed < 2:
+        now = time.monotonic()
+        if since is None:
+            since = now
+            emit('zzz 首次识别到标题，等待加载稳定')
+            continue
+        if now - since < 6:
+            continue
+        # 同一张缓存截图不能作为游戏恢复渲染的证据。
+        prior = game.status()
+        pump(0.45)
+        game.guard()
+        if (
+            prior.flags & 15 != 7
+            or prior.ticks <= 0
+            or not reader.title(ctrl.screenshot()[1])
+        ):
+            since = None
             continue
         check = game.status()
-        if (check.flags & 15) != 7 or check.ticks <= state.ticks:
-            raise RuntimeError('进入前游戏状态已变化或停止刷新')
-        emit(game.name, '已两次识别到进入按钮')
+        if (
+            check.flags & 15 != 7
+            or check.ticks <= prior.ticks
+            or time.monotonic() >= end
+        ):
+            since = None
+            continue
+        game.guard()
+        emit('zzz 标题与渲染已复核，点击进入一次')
         if not ctrl.click(Point(960, 888), press_time=0.14):
             raise RuntimeError('一条龙未投递点击')
         clicked = True
-    raise TimeoutError(f'{game.name} 未在时限内进入可操作的主界面，未处理弹窗')
+    raise TimeoutError('绝区零未在时限内进入街区，未重试点击')
