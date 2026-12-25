@@ -21,6 +21,16 @@
 
 仓库从独立源码快照开始。首次发布的来源见[与 Mac 基线的逐文件对照](docs/develop/macos_changes.md)。
 
+## 2026-12-25 战斗更新
+
+同步 [Windows 主仓 0bda271](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/0bda271ef3fb687e7ec705370147d04e7e8320d8) 的战斗逻辑和四套预合并配置，保留 Mac 后台输入、战斗音频和日常结算适配。
+
+- 挽昼长按普攻期间每 0.5 秒重新按下，降低其他动作提前松键的影响。按残痕和失衡状态选择长按或终结技。
+- 调整珂蕾妲的紧急切入条件。知更鸟的星耀值切入阈值提高到 130，限制本场重复触发紧急终结技。
+- 在战斗画面中逐帧检查连携红条，提前准备连携选择，移除旧的黄色条识别流程。
+
+已离线验证红条判定边界、角色头像、分文件与预合并模板加载。实际战斗表现待游戏内验证。
+
 ## 2026-12-21 战斗与启动更新
 
 在上述基线上继续同步 [Windows 主仓 e637675 至 b6e6a4c](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/compare/e637675144b19398d38911453e51c533e3114a76...b6e6a4c547bc163b0ba927e946aefc4b6549a324) 的四项更新，保留 Mac 的结算检查、未知角色处理和键鼠输入。
