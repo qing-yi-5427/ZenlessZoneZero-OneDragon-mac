@@ -21,6 +21,14 @@
 
 仓库从独立源码快照开始。首次发布的来源见[与 Mac 基线的逐文件对照](docs/develop/macos_changes.md)。
 
+## 2026-12-26 战斗与头像识别
+
+- [挽昼强化特殊技](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/cc86c035dd3c78cccc5eae50bd8467a8a7dd92fc) 分为两种操作。有残痕时只按特殊攻击，满足续招条件时再接普通攻击。
+- [角色头像](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/fd0aa86275ac351738024e71da33eba20e913353) 更新了塞维里安、菲欧妮、爱芮和简的 17 张战斗或预备编队模板。
+- [连携与配队](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/49aa154d8b3a22ae8a2b642e43d983612cd62e0d) 同时检查红条和下方黑条的连续长度，减少终结技特效误触发。修复跳过连携的条件，调整诺姆、洛克茜的出手时机，同步四套预合并配置。
+
+沿用 Mac 的后台输入和松键保护。离线验证覆盖连携识别边界、巡防截图、战斗配置加载和日常奖励回放。尚未在游戏内验证新连招。
+
 ## 2026-12-25 战斗更新
 
 同步 [Windows 主仓 0bda271](https://github.com/OneDragon-Anything/ZenlessZoneZero-OneDragon/commit/0bda271ef3fb687e7ec705370147d04e7e8320d8) 的战斗逻辑和四套预合并配置，保留 Mac 后台输入、战斗音频和日常结算适配。
